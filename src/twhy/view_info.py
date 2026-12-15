@@ -15,7 +15,11 @@ class ReadBudgetExceeded(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class PyramidLevel:
-    """Level-to-camera mapping; extent-fit mappings are explicitly approximate."""
+    """Map level pixel edges to base edges with scale and translation.
+
+    Extent-fit scales and an assumed zero offset are explicitly approximate.
+    Offsets are in base pixels, not native-level pixels or physical units.
+    """
 
     index: int
     height: int
@@ -23,6 +27,28 @@ class PyramidLevel:
     scale_y: float
     scale_x: float
     approximate: bool = False
+    offset_y: float = 0.0
+    offset_x: float = 0.0
+
+    def base_bounds(self, shape: tuple[int, int]) -> tuple[float, float, float, float]:
+        """Stored level coverage intersected with the base: left, top, right, bottom."""
+        left = min(float(shape[1]), max(0.0, self.offset_x))
+        top = min(float(shape[0]), max(0.0, self.offset_y))
+        right = max(left, min(float(shape[1]), self.offset_x + self.width * self.scale_x))
+        bottom = max(top, min(float(shape[0]), self.offset_y + self.height * self.scale_y))
+        return left, top, right, bottom
+
+    def coverage_bounds(
+        self, shape: tuple[int, int], region: tuple[int, int, int, int] | None = None,
+    ) -> tuple[float, float, float, float]:
+        """Valid (x, y, width, height) within a native region, including partial pixels."""
+        y0, y1, x0, x1 = (0, self.height, 0, self.width) if region is None else region
+        height, width = y1 - y0, x1 - x0
+        left = min(float(width), max(0.0, -self.offset_x / self.scale_x - x0))
+        top = min(float(height), max(0.0, -self.offset_y / self.scale_y - y0))
+        right = max(left, min(float(width), (shape[1] - self.offset_x) / self.scale_x - x0))
+        bottom = max(top, min(float(height), (shape[0] - self.offset_y) / self.scale_y - y0))
+        return left, top, right - left, bottom - top
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,17 +74,13 @@ class ViewInfo:
         height, width = image.levels[0].spatial_shape
         levels = []
         for item in image.levels:
-            # A shifted pixel-edge grid cannot be mapped with scale alone.
-            # Until the general affine camera path carries offsets, omit that
-            # level from ALL display plans, including sampled/runtime overviews.
-            # The aligned base still gives an accurate, if possibly slower, view.
             offset = item.offset_yx
-            if item.index and offset is not None and any(abs(v) > 1e-9 for v in offset):
-                continue
             ly, lx = item.spatial_shape
             scale = item.downsample_yx
             sy, sx = (height / ly, width / lx) if scale is None else scale
-            levels.append(PyramidLevel(item.index, ly, lx, sy, sx, scale is None))
+            oy, ox = (0.0, 0.0) if offset is None else offset
+            levels.append(PyramidLevel(item.index, ly, lx, sy, sx,
+                                       scale is None or offset is None, oy, ox))
         size = image.pixel_size
         return cls(
             name, (height, width), image.dtype, image.channel_names,

@@ -4,7 +4,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from omeify import AxisInfo, DatasetLevel, ImageDataset, ImageMetadata, PixelSize, open_dataset
+from omeify import (AxisInfo, DatasetLevel, ImageDataset, ImageLevel, ImageMetadata,
+                    PixelSize, open_dataset)
 from omeify.io.dataset_source import DatasetSourceBase
 from twhy import ContrastConfig, ContrastEstimator, estimate_contrast
 from test_zt_navigation import write_stack
@@ -85,6 +86,46 @@ def test_unknown_geometry_keeps_uniform_defensive_support_and_reports_limit():
     assert 'unmapped_pyramid_levels_not_used_for_guidance' in result.warnings
     assert 'pilot_coverage_is_partial' in result.warnings
     assert result.sampled_samples <= 20 * 64
+
+
+@pytest.mark.parametrize('duplicate_shape', [False, True])
+def test_relative_guidance_matches_native_levels_without_assuming_plane_indices(
+    duplicate_shape,
+):
+    class ReindexedGuide(GuidePyramid):
+        def __init__(self):
+            super().__init__(mapped=False)
+            base, coarse = self.arrays
+            step = 4 if duplicate_shape else 2
+            volume = base[:, :, ::2, ::step, ::step]
+            self.arrays = (base, volume, coarse)
+            full, xy = self.descriptors
+            volume_axes = tuple(replace(axis, size=size) for axis, size in
+                                zip(full.axes, volume.shape, strict=True))
+            volume_metadata = replace(full.plane_metadata,
+                                      shape=(2, *volume.shape[-2:]), levels=())
+            self.descriptors = (full, DatasetLevel(1, volume_axes, volume_metadata, False),
+                                replace(xy, index=2))
+            self.plane_level_indices = (0, 2)
+
+        def plane_metadata(self, *, z=None, t=None, level=0):
+            metadata = super().plane_metadata(z=z, t=t, level=level)
+            if level:
+                return metadata
+            return replace(metadata, levels=(
+                metadata.levels[0],
+                ImageLevel(1, 'CYX', self.descriptors[2].plane_metadata.shape,
+                           PixelSize(4, 4, 'µm'), (4, 4), offset_yx=(4, 8)),
+            ))
+
+    source = ReindexedGuide()
+    with ImageDataset(source) as dataset:
+        result = estimate_contrast(dataset, config=ContrastConfig(
+            draws=8, tile_size=8, survey_reads=2, bootstrap_replicates=0))
+    # Plane index 1 represents native index 2; a duplicate raster shape is not
+    # sufficient evidence to assign a transform, so that case stays at base.
+    assert result.survey_level == (0 if duplicate_shape else 2)
+    assert all(level in (0, result.survey_level) for _, _, level, _, _ in source.reads)
 
 
 def test_real_tiff_estimator_matches_same_array_population(tmp_path):

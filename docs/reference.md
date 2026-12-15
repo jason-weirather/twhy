@@ -154,10 +154,12 @@ Local/remote Zarr keeps TIFF-style **zero-based series, Z and T navigation**.
 for unspecified axes that exist. Explicit invalid indices, including an
 index for an absent axis, fail. The fixed-image Python `open_image()` helper keeps
 strict explicit-selection behavior unless `first_plane=True` is requested.
-Categorical label visualization remains unsupported. For pyramid levels with
-nonzero pixel-edge offsets, twhy currently **skips the shifted level** and
-uses an aligned one rather than silently misplacing tissue and GeoJSON positions.
-This can make some Zarr views slower. The base level always remains available.
+Categorical label visualization remains unsupported. Pyramid levels with known
+nonzero pixel-edge offsets are used with their declared scale and translation.
+This includes shifted CZI and Zarr overviews. The camera and GeoJSON coordinates
+remain relative to the base image; zooming does not stretch a cropped overview
+to fill the base extent. Preview cells outside a selected level's stored coverage
+remain missing, and a view wholly outside that coverage uses a finer level.
 
 These inputs share the existing wheel/keyboard zoom, pan, contrast, rendering
 modes, sidebar, and snapshot workflow. `auto` still chooses color half-blocks on
@@ -166,7 +168,7 @@ capable terminals and simple text otherwise. There is no second viewer.
 | Input | Behavior in this pass |
 |---|---|
 | OME-TIFF | Persistent Omeify dataset, immutable Z/T plane Images and series navigation; remote files download under the explicit cap. |
-| OME-Zarr | Omeify 0.4/0.5/0.6 datasets: local/HTTP(S)/S3, regional chunks, channels, series and Z/T; shifted XY levels are skipped. |
+| OME-Zarr | Omeify 0.4/0.5/0.6 datasets: local/HTTP(S)/S3, regional chunks, channels, series and Z/T; declared XY scales and offsets are preserved. |
 | Aperio SVS (`.svs`, case-insensitive) | Omeify AperioSVSReader, native RGB and supplied pyramid, regional decoding; optional bounded runtime overview cache. |
 | ZEISS CZI | Omeify CZIReader / dataset, regional scalar or packed RGB reads, mosaics, native pyramids, scene and Z/T navigation. Remote files use the bounded whole-file staging path. |
 | PNG, JPEG/JPG, WebP, BMP, TGA | Decode once; retain the base raster and an in-memory pyramid. |

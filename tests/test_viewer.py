@@ -147,12 +147,16 @@ async def test_fullscreen_mode_uses_full_terminal_and_escape_returns(mif):
         assert not viewer.image_only
         assert viewer.frame.shape == (26, 68)
         await send(pipe, "f", viewer, task)
+        await eventually(lambda: viewer.image_only and viewer.canvas_size == (100, 30), task)
+        await ready(viewer, task)
         assert viewer.image_only
         assert viewer.canvas_size == (100, 30)
         assert viewer.frame.shape == (30, 100)
         await send(pipe, "\x1b", viewer, task)
         # A bare Escape waits for the terminal key-sequence timeout.
-        await eventually(lambda: not viewer.image_only, task)
+        # The mode flag changes before the next layout pass requests a frame.
+        # Wait for that layout so ready() cannot accept the previous generation.
+        await eventually(lambda: not viewer.image_only and viewer.canvas_size == (68, 26), task)
         await ready(viewer, task)
         assert not viewer.image_only
         assert viewer.frame.shape == (26, 68)

@@ -39,11 +39,15 @@ second TIFF decoder and no dependency on Tilework or Mocktome.
 preview sampling, preview cache, and orchestration of normalization/rendering.
 `resampling.py` performs separable area integration with sparse overlap matrices.
 Partial edge cells average covered finite pixels only; uncovered cells are NaN.
-Known pyramid scale factors come from Omeify ImageLevel.downsample_yx. An
-odd-sized base can truncate the final coarse pixel's support; the resampler clips
-that support at the true image edge. Unknown scale uses explicitly approximate
-extent-fit display mapping. This fallback neither changes image calibration nor
-claims knowledge of a vendor resize kernel.
+Known pyramid scale factors and translations come from Omeify
+`ImageLevel.downsample_yx` and `offset_yx`. Level-local pixel edges map to base
+edges as `base = offset + scale * level`. The camera, selections and GeoJSON
+stay in base-image coordinates. An odd-sized base or shifted native level can
+truncate either end of a coarse pixel's support; the resampler clips that
+support at the intersection of the stored level and the base canvas. Unknown
+scale uses explicitly approximate extent-fit display mapping; unknown offset
+uses an explicitly approximate zero translation. These fallbacks neither change
+image calibration nor claim knowledge of a vendor resize kernel.
 
 The viewport permits negative origins (letterboxing). Initial `fit()` preserves
 its native-read/bounded-center-crop contract. Interactive plans may fall back to
@@ -142,11 +146,20 @@ while direct already-resolved paths use the same reader/display implementations.
 A local file's signed-inode safety checks and PDF text extraction stay bound
 to its actual file path; remote Zarr has no local PDF source stamp.
 
-Shifted Omeify `ImageLevel.offset_yx` grids cannot be correctly sampled by the
-scale-only camera. For now `ViewInfo` excludes non-base levels whose offset
-is nonzero. All normal, sparse and cached overview paths share that filtered
-level list. Base pixels/annotation coordinates are unchanged. A future offset-
-aware camera can restore those levels without guessing a transform.
+Shifted Omeify `ImageLevel.offset_yx` grids participate in native read planning,
+sampled previews and runtime overviews. Each path carries the same translation
+and clips coverage at both leading and trailing edges. Stored coarse pixels are
+never stretched to fit the base raster. A camera wholly outside a cropped
+overview uses a finer intersecting level; cells outside the selected level's
+coverage remain missing. Runtime caches retain their source transform and cannot
+replace a plan that needs a different level at an uncovered edge.
+
+Contrast guidance can use the same declared relative geometry when a dataset
+does not supply absolute XY origins. It borrows the base plane for metadata and
+matches plane-preserving native levels only when raster dimensions identify the
+correspondence uniquely. Native and plane-relative level indices are kept
+distinct. Unknown or ambiguous mappings remain excluded, and the final
+histogram still uses base-resolution observations rather than overview values.
 
 ## Ordinary-file ingress
 

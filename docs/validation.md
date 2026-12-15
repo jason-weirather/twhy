@@ -1119,3 +1119,49 @@ one skip; the available-dependency lane yielded 688 passes, one skip and
 65 explicit deselections. These are not two independent passing full suites.
 See [methods and statistical scope](contrast-estimation.md) for the population,
 weights, separate display policy, bootstrap qualifications, and evaluation plan.
+
+
+## Shifted native pyramids (December 2026, 0.4.1)
+
+The former exclusion of nonzero `ImageLevel.offset_yx` values is removed.
+Native, sampled and cached preview paths now carry both the declared scale and
+pixel-edge translation. A coarse raster retains its actual coverage, including
+fractional leading/trailing edges. The camera and exported selections remain in
+base-image coordinates. A view wholly outside a cropped overview selects a finer
+intersecting level; a cached overview from a different level cannot replace it.
+
+The added regression cases use independent source-cell area intersections for
+scalar and RGB images, anisotropic scales, positive and negative fractional
+offsets, finite-value weighting, sparse observations, runtime reductions and
+cache reuse. Two independently generated binary CZI fixtures exercise actual
+czifile decoding with negative scene origins and shifted native overviews. The
+stored coarse intensities deliberately differ from the base so an accidental
+level-zero read cannot satisfy the expected result.
+
+Dataset contrast guidance also uses declared relative plane geometry when
+absolute physical origins are unknown. Tests verify that metadata discovery
+does not decode pixels, native and plane-relative indices are not confused,
+ambiguous raster sizes remain unmapped, and overview values never enter the
+base-pixel histogram.
+
+The public `22.czi` from [Zenodo record 15548055](https://zenodo.org/records/15548055)
+was downloaded and checked against its published MD5
+`0ef6c76a4d741110f28921a34bd7d4d2` (483,136,320 bytes). Omeify 0.25.0 exposes
+seven levels for scene 0 and six for scene 1. All reduced levels have edge
+translation `(Y=0, X=26)` or `(Y=0, X=21)`, respectively. Twhy 0.4.0 excluded all
+those overviews; 0.4.1 uses them without changing omeify.
+
+At a 120-column by 50-row half-block view, with preview/runtime caches disabled,
+the first scene's full-slide sample changed from 329 base subblock decodes and
+63.50 seconds to one L6 subblock and 0.087 seconds. The second changed from 303
+base decodes and 63.15 seconds to one L5 subblock and 0.146 seconds. These are
+one-run image-sampling measurements on the validation host, not end-to-end
+terminal startup timings or guarantees for other hardware. Subsequent zooms
+selected finer native levels. Both real-file CLI snapshots succeeded, and every
+sample in the three coarsest levels of both scenes matched direct czifile array
+reads (54,264,294 RGB component values in total).
+
+Stored overviews may have gaps or omit a narrow border of the base image.
+Uncovered preview cells stay missing; the patch does not synthesize or stretch
+those pixels. Decoding speed still depends on native block sizes, compression,
+source caching and storage. Native macOS terminal interaction was not measured.

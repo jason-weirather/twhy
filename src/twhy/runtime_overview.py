@@ -28,8 +28,9 @@ class OverviewSpec:
     level: PyramidLevel
     factor: int
     shape: tuple[int, int]
-    coverage: tuple[float, float]  # Valid native pixel-edge extent.
+    coverage: tuple[float, float]  # Valid native bottom/right pixel edges.
     components: int
+    coverage_start: tuple[float, float] = (0.0, 0.0)  # Valid native top/left edges.
 
     @property
     def nbytes(self) -> int:
@@ -58,12 +59,16 @@ class IntegratedOverview:
         """
         spec = self.spec
         sy, sx = spec.level.scale_y * spec.factor, spec.level.scale_x * spec.factor
-        bounds = (viewport.x / sx, viewport.y / sy, viewport.width / sx, viewport.height / sy)
-        coverage = tuple(value / spec.factor for value in spec.coverage)
+        bounds = ((viewport.x - spec.level.offset_x) / sx,
+                  (viewport.y - spec.level.offset_y) / sy,
+                  viewport.width / sx, viewport.height / sy)
+        top, left = (value / spec.factor for value in spec.coverage_start)
+        bottom, right = (value / spec.factor for value in spec.coverage)
+        coverage = (left, top, right - left, bottom - top)
         numerator = resample_image(self.weighted, rows=rows, columns=columns,
-                                   bounds=bounds, coverage_shape=coverage)
+                                   bounds=bounds, coverage_bounds=coverage)
         denominator = resample_image(self.support, rows=rows, columns=columns,
-                                     bounds=bounds, coverage_shape=coverage)
+                                     bounds=bounds, coverage_bounds=coverage)
         np.divide(numerator, denominator, out=numerator, where=denominator > 0)
         numerator[~(denominator > 0)] = np.nan
         return numerator
@@ -106,8 +111,11 @@ class OverviewBuilder:
         if pixels.shape != (y1 - y0, x1 - x0, *tail):
             raise ValueError("Overview reader returned an unexpected regional shape")
         finite = np.isfinite(pixels)
-        wy = np.clip(spec.coverage[0] - np.arange(y0, y1), 0, 1)
-        wx = np.clip(spec.coverage[1] - np.arange(x0, x1), 0, 1)
+        ys, xs = np.arange(y0, y1), np.arange(x0, x1)
+        wy = np.maximum(0, np.minimum(ys + 1, spec.coverage[0])
+                        - np.maximum(ys, spec.coverage_start[0]))
+        wx = np.maximum(0, np.minimum(xs + 1, spec.coverage[1])
+                        - np.maximum(xs, spec.coverage_start[1]))
         weight = wy[:, None] * wx[None, :]
         if tail:
             weight = weight[..., None]
@@ -134,8 +142,11 @@ class OverviewBuilder:
         spec = self.spec
         # Normalize by each output cell's actual geometric support. The resampler
         # clips the same edge support, so it is not counted a second time.
-        wy = np.clip(spec.coverage[0] - np.arange(spec.shape[0]) * spec.factor, 0, spec.factor)
-        wx = np.clip(spec.coverage[1] - np.arange(spec.shape[1]) * spec.factor, 0, spec.factor)
+        ys, xs = np.arange(spec.shape[0]) * spec.factor, np.arange(spec.shape[1]) * spec.factor
+        wy = np.maximum(0, np.minimum(ys + spec.factor, spec.coverage[0])
+                        - np.maximum(ys, spec.coverage_start[0]))
+        wx = np.maximum(0, np.minimum(xs + spec.factor, spec.coverage[1])
+                        - np.maximum(xs, spec.coverage_start[1]))
         for row, height in enumerate(wy):
             area = height * wx
             if spec.components == 3:
@@ -182,7 +193,9 @@ class OverviewCache:
 
     def spec(self, info: ViewInfo, channels: tuple[int, ...], max_read_pixels: int):
         components = 3 if info.is_rgb else 1
-        level = max(info.levels, key=lambda item: item.scale_x * item.scale_y)
+        covered = [item for item in info.levels
+                   if all(value > 0 for value in item.coverage_bounds(info.shape)[2:])]
+        level = max(covered, key=lambda item: item.scale_x * item.scale_y)
         total = level.height * level.width * components * len(channels)
         if not self.budget or not self.max_source_pixels or max_read_pixels < components:
             return None, ""
@@ -199,9 +212,9 @@ class OverviewCache:
             factor *= 2
         shape = ((level.height + factor - 1) // factor,
                  (level.width + factor - 1) // factor)
-        coverage = (min(float(level.height), info.shape[0] / level.scale_y),
-                    min(float(level.width), info.shape[1] / level.scale_x))
-        return OverviewSpec(level, factor, shape, coverage, components), ""
+        left, top, width, height = level.coverage_bounds(info.shape)
+        coverage = (top + height, left + width)
+        return OverviewSpec(level, factor, shape, coverage, components, (top, left)), ""
 
     def get(self, info: ViewInfo, channels: tuple[int, ...], max_read_pixels: int):
         spec, _ = self.spec(info, channels, max_read_pixels)

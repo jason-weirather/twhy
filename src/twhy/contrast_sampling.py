@@ -6,6 +6,7 @@ histogram. See docs/contrast-estimation.md for the estimand and equations.
 """
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import product
@@ -23,6 +24,29 @@ class _Level:
     shape: tuple[int, int, int, int]  # T, Z, Y, X
     scale: tuple[float, float, float, float]  # center-to-base-center mapping
     offset: tuple[float, float, float, float]
+
+
+def _plane_geometry(source):
+    """Known relative XY geometry, without inventing absolute stage origins.
+
+    A dataset's native indices can differ from its plane's pyramid indices.
+    Match only unique raster sizes among both descriptor sets; ambiguous levels
+    retain the ordinary physical-coordinate requirement below. Borrowing this
+    plane reads metadata only and leaves ownership with the caller.
+    """
+    base = source.levels[0]
+    shapes = Counter((level.axis("Y").size, level.axis("X").size)
+                     for level in source.levels)
+    with source.plane(z=0 if base.axis("Z") else None,
+                      t=0 if base.axis("T") else None) as plane:
+        plane_shapes = Counter(level.spatial_shape for level in plane.levels)
+        known = {level.spatial_shape: level for level in plane.levels
+                 if plane_shapes[level.spatial_shape] == 1
+                 and level.downsample_yx is not None and level.offset_yx is not None}
+    return {level.index: known[shape] for level in source.levels
+            if level.plane_preserving
+            and shapes[shape := (level.axis("Y").size, level.axis("X").size)] == 1
+            and shape in known}
 
 
 class _Source:
@@ -51,6 +75,7 @@ class _Source:
             base = source.levels[0]
             self.shape = tuple(base.axis(a).size if base.axis(a) else 1 for a in "TZYX")
             levels = []
+            plane_geometry = None
             for level in source.levels:
                 shape, scale, offset = [], [], []
                 for name in "TZYX":
@@ -66,6 +91,16 @@ class _Source:
                           and None not in (a.scale, a.origin, b.scale, b.origin)):
                         scale.append(b.scale / a.scale)
                         offset.append((b.origin - a.origin) / a.scale)
+                    elif name in "YX" and level.plane_preserving:
+                        if plane_geometry is None:
+                            plane_geometry = _plane_geometry(source)
+                        mapped = plane_geometry.get(level.index)
+                        if mapped is None:
+                            break
+                        axis = "YX".index(name)
+                        ds, edge = mapped.downsample_yx[axis], mapped.offset_yx[axis]
+                        scale.append(ds)
+                        offset.append(edge + (ds - 1) / 2)
                     else:
                         break
                 else:
@@ -126,7 +161,7 @@ class _Grid:
         self.tile_shape = (shape[0], shape[1], ceil(shape[2] / tile_size),
                            ceil(shape[3] / tile_size))
         self.edges = tuple(np.linspace(0, n, min(n, cap) + 1, dtype=np.int64)
-                           for n, cap in zip(self.tile_shape, (8, 8, 16, 16)))
+                           for n, cap in zip(self.tile_shape, (8, 8, 16, 16), strict=True))
         self.group_shape = tuple(len(e) - 1 for e in self.edges)
         self.pixel_edges = (self.edges[0], self.edges[1],
                             np.minimum(self.edges[2] * tile_size, shape[2]),
@@ -145,7 +180,7 @@ class _Grid:
 
     def groups(self, coordinates):
         ids = [np.clip(np.searchsorted(e, np.asarray(c), side="right") - 1, 0, len(e) - 2)
-               for e, c in zip(self.pixel_edges, coordinates)]
+               for e, c in zip(self.pixel_edges, coordinates, strict=True)]
         return np.ravel_multi_index(np.broadcast_arrays(*ids), self.group_shape)
 
     def observe(self, level, t, z, bounds, pixels):
@@ -180,7 +215,7 @@ class _Grid:
             flat = int(rng.choice(self.proposal.size, p=self.proposal))
             group = np.unravel_index(flat, self.group_shape)
             point = tuple(int(rng.integers(edges[g], edges[g + 1]))
-                          for g, edges in zip(group, self.pixel_edges))
+                          for g, edges in zip(group, self.pixel_edges, strict=True))
         t, z, y, x = point
         iy, ix = y // self.tile_size, x // self.tile_size
         bounds = self.bounds(iy, ix)

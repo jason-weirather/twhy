@@ -165,8 +165,8 @@ def test_zarr_reader_routes_group_series_and_s3_options(monkeypatch):
         assert isinstance(image, FakeZarr)
 
 
-def test_shifted_levels_never_selected_for_viewing():
-    """An off-grid nearest pyramid must not move data or overview sample positions."""
+def test_shifted_levels_preserve_declared_pixel_edge_alignment():
+    """A nearest-neighbor pyramid remains usable at its actual pixel-edge origin."""
     from omeify import ImageLevel, MultichannelImage
     from twhy import ViewSession
     from twhy.viewport import Viewport
@@ -180,12 +180,16 @@ def test_shifted_levels_never_selected_for_viewing():
     with MultichannelImage.from_array(data, axes="YX", level_arrays=layers[1:],
                                        levels=levels) as image:
         info = ViewInfo.from_image(image, name="shifted")
-        assert [level.index for level in info.levels] == [0]
+        assert [level.index for level in info.levels] == [0, 1]
+        assert (info.levels[1].offset_y, info.levels[1].offset_x) == (-.5, -.5)
         with ViewSession(image, max_read_pixels=2048) as session:
             planned = session.plan(Viewport(0, 0, 32, 32), rows=8, columns=8)
-            assert planned.level.index == 0
+            assert planned.level.index == 1
             sampled = session.sample(planned)
             assert np.isfinite(sampled.values).all()
+            # First output cell [0,4) intersects the first three native cells
+            # with widths 1.5, 2, .5 on each axis. Ignoring the offset gives 33.
+            assert sampled.values[0, 0, 0] == pytest.approx(49.5)
 
 
 def test_zarr_collection_navigation_for_url_root(monkeypatch):

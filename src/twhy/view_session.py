@@ -34,6 +34,23 @@ if TYPE_CHECKING:
     from omeify import Image
 
 
+def _region_bounds(
+    viewport: Viewport, level: PyramidLevel, shape: tuple[int, int],
+) -> tuple[int, int, int, int]:
+    """Visible native pixels, clipped to both the level and the base canvas."""
+    left, top, right, bottom = level.base_bounds(shape)
+    left, top = max(left, viewport.x), max(top, viewport.y)
+    right = min(right, viewport.x + viewport.width)
+    bottom = min(bottom, viewport.y + viewport.height)
+    if right <= left or bottom <= top:
+        return 0, 0, 0, 0
+    x0 = min(level.width, max(0, floor((left - level.offset_x) / level.scale_x)))
+    y0 = min(level.height, max(0, floor((top - level.offset_y) / level.scale_y)))
+    x1 = min(level.width, max(0, ceil((right - level.offset_x) / level.scale_x)))
+    y1 = min(level.height, max(0, ceil((bottom - level.offset_y) / level.scale_y)))
+    return y0, y1, x0, x1
+
+
 @dataclass(frozen=True, slots=True)
 class ReadPlan:
     """A bounded source rectangle and its exact display sampling geometry."""
@@ -255,26 +272,28 @@ class ViewSession:
         self._require_image_open()
         rows, columns = positive_integer(rows, "rows"), positive_integer(columns, "columns")
         selected = self._select_channels(channels)
-        candidates = [level for level in self.info.levels
+        # A cropped overview cannot display a camera wholly outside its coverage.
+        # Keep finer intersecting levels available for those edge regions.
+        visible = []
+        for item in self.info.levels:
+            y0, y1, x0, x1 = _region_bounds(viewport, item, self.info.shape)
+            if x1 > x0 and y1 > y0:
+                visible.append(item)
+        levels = visible or self.info.levels[:1]
+        candidates = [level for level in levels
                       if level.scale_x <= viewport.width / columns
                       and level.scale_y <= viewport.height / rows]
         level = max(candidates, key=lambda x: x.scale_x * x.scale_y,
-                    default=self.info.levels[0])
-        x0 = min(level.width, max(0, floor(viewport.x / level.scale_x)))
-        y0 = min(level.height, max(0, floor(viewport.y / level.scale_y)))
-        x1 = min(level.width, max(0, ceil((viewport.x + viewport.width) / level.scale_x)))
-        y1 = min(level.height, max(0, ceil((viewport.y + viewport.height) / level.scale_y)))
+                    default=levels[0])
+        y0, y1, x0, x1 = _region_bounds(viewport, level, self.info.shape)
         count = max(0, x1 - x0) * max(0, y1 - y0) * len(selected)
         count *= 3 if self.info.is_rgb else 1
         overview = None
         if count > self.max_read_pixels and allow_sampled_overview:
             # Prefer a full native region at lower detail before using sparse
             # sampling. Runtime reductions can replace the sparse plan at sample().
-            level = max(self.info.levels, key=lambda item: item.scale_x * item.scale_y)
-            x0 = min(level.width, max(0, floor(viewport.x / level.scale_x)))
-            y0 = min(level.height, max(0, floor(viewport.y / level.scale_y)))
-            x1 = min(level.width, max(0, ceil((viewport.x + viewport.width) / level.scale_x)))
-            y1 = min(level.height, max(0, ceil((viewport.y + viewport.height) / level.scale_y)))
+            level = max(levels, key=lambda item: item.scale_x * item.scale_y)
+            y0, y1, x0, x1 = _region_bounds(viewport, level, self.info.shape)
             components = len(selected) * (3 if self.info.is_rgb else 1)
             count = max(0, x1 - x0) * max(0, y1 - y0) * components
             if count > self.max_read_pixels and self.max_read_pixels >= components:
@@ -338,6 +357,10 @@ class ViewSession:
             overview = plan.sampled_overview
             cached = (None if overview is None else
                       self._overviews.get(self.info, plan.channels, self.max_read_pixels))
+            if cached is not None and cached[0].spec.level != plan.level:
+                # The global cache may come from a cropped coarse level while
+                # this camera needs a finer level outside that cached coverage.
+                cached = None
             for position, channel in enumerate(plan.channels):
                 if x0 >= x1 or y0 >= y1:
                     shape = ((rows, columns, 3) if self.info.is_rgb else (rows, columns))
@@ -348,8 +371,10 @@ class ViewSession:
                     if overview is not None:
                         # Each native region is small. Sum of all such reads,
                         # including every RGB sample/selected channel, is <=budget.
-                        readings = [patch_mean(self._image[channel].read_region(
-                            *region, level=plan.level.index)) for region in overview.regions]
+                        readings = [patch_mean(
+                            self._image[channel].read_region(*region, level=plan.level.index),
+                            coverage_bounds=plan.level.coverage_bounds(self.info.shape, region),
+                        ) for region in overview.regions]
                         tail = (3,) if self.info.is_rgb else ()
                         grid = np.asarray(readings, dtype=np.float64).reshape(
                             (*overview.grid_shape, *tail))
@@ -363,14 +388,11 @@ class ViewSession:
                         viewport, level = plan.viewport, plan.level
                         preview = resample_image(
                             pixels, rows=rows, columns=columns,
-                            bounds=(viewport.x / level.scale_x - x0,
-                                    viewport.y / level.scale_y - y0,
+                            bounds=((viewport.x - level.offset_x) / level.scale_x - x0,
+                                    (viewport.y - level.offset_y) / level.scale_y - y0,
                                     viewport.width / level.scale_x,
                                     viewport.height / level.scale_y),
-                            coverage_shape=(
-                                min(y1 - y0, self.info.shape[0] / level.scale_y - y0),
-                                min(x1 - x0, self.info.shape[1] / level.scale_x - x0),
-                            ),
+                            coverage_bounds=level.coverage_bounds(self.info.shape, plan.bounds),
                         )
                 planes.append(preview)
             values = planes[0] if self.info.is_rgb else np.stack(planes)

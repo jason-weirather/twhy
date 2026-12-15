@@ -40,10 +40,10 @@ def plan_sampled_overview(
     not its storage aspect. A portrait slide gets more vertical than horizontal
     observations. No patch requests pixels outside the selected stored level.
     """
-    height, width = shape
-    left, top = max(0.0, viewport.x), max(0.0, viewport.y)
-    right = min(float(width), viewport.x + viewport.width)
-    bottom = min(float(height), viewport.y + viewport.height)
+    left, top, right, bottom = level.base_bounds(shape)
+    left, top = max(left, viewport.x), max(top, viewport.y)
+    right = min(right, viewport.x + viewport.width)
+    bottom = min(bottom, viewport.y + viewport.height)
     if right <= left or bottom <= top or pixel_budget < 1:
         raise ValueError("A sampled overview needs visible image pixels and a positive budget")
 
@@ -66,10 +66,12 @@ def plan_sampled_overview(
 
     regions = []
     for row in range(grid_rows):
-        center_y = (top + (row + .5) * (bottom - top) / grid_rows) / level.scale_y
+        center_y = (top + (row + .5) * (bottom - top) / grid_rows
+                    - level.offset_y) / level.scale_y
         y0 = max(0, min(level.height - patch_h, floor(center_y - patch_h / 2)))
         for col in range(grid_cols):
-            center_x = (left + (col + .5) * (right - left) / grid_cols) / level.scale_x
+            center_x = (left + (col + .5) * (right - left) / grid_cols
+                        - level.offset_x) / level.scale_x
             x0 = max(0, min(level.width - patch_w, floor(center_x - patch_w / 2)))
             regions.append((y0, y0 + patch_h, x0, x0 + patch_w))
     result = SampledOverview((grid_rows, grid_cols), (left, top, right, bottom), tuple(regions))
@@ -77,11 +79,23 @@ def plan_sampled_overview(
     return result
 
 
-def patch_mean(pixels: NDArray) -> NDArray | np.float64:
+def patch_mean(
+    pixels: NDArray, *, coverage_bounds: tuple[float, float, float, float] | None = None,
+) -> NDArray | np.float64:
     """Finite mean per logical sample, preserving RGB components independently."""
     finite = np.isfinite(pixels)
-    count = finite.sum(axis=(0, 1))
-    total = np.where(finite, pixels, 0).astype(np.float64).sum(axis=(0, 1))
+    if coverage_bounds is None:
+        weight = 1.0
+    else:
+        left, top, width, height = coverage_bounds
+        ys, xs = np.arange(pixels.shape[0]), np.arange(pixels.shape[1])
+        wy = np.maximum(0, np.minimum(ys + 1, top + height) - np.maximum(ys, top))
+        wx = np.maximum(0, np.minimum(xs + 1, left + width) - np.maximum(xs, left))
+        weight = wy[:, None] * wx[None, :]
+        if pixels.ndim == 3:
+            weight = weight[..., None]
+    count = (finite * weight).sum(axis=(0, 1))
+    total = (np.where(finite, pixels, 0).astype(np.float64) * weight).sum(axis=(0, 1))
     return np.divide(total, count, out=np.full_like(total, np.nan, dtype=np.float64),
                      where=count > 0)
 
@@ -101,8 +115,8 @@ def interpolate_overview(
     left, top, right, bottom = overview.base_bounds
     ys = viewport.y + (np.arange(rows) + .5) * viewport.height / rows
     xs = viewport.x + (np.arange(columns) + .5) * viewport.width / columns
-    inside = ((ys >= 0) & (ys < shape[0]))[:, None] & (
-        (xs >= 0) & (xs < shape[1]))[None, :]
+    inside = ((ys >= max(0, top)) & (ys < min(shape[0], bottom)))[:, None] & (
+        (xs >= max(0, left)) & (xs < min(shape[1], right)))[None, :]
     gy = np.broadcast_to(((ys - top) / (bottom - top) * grid_rows - .5)[:, None],
                          (rows, columns))
     gx = np.broadcast_to(((xs - left) / (right - left) * grid_cols - .5)[None, :],
