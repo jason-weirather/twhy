@@ -21,6 +21,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import TextArea
 
 from ..channel_colors import channel_palette, color_hex, default_color, parse_color
+from ..image_input import MICROSCOPY_KINDS
 from ..intensity_window import IntensityWindow
 from ..startup_overview import (DEFAULT_STARTUP_OVERVIEW_SECONDS, startup_fit,
                                 validate_startup_seconds)
@@ -360,7 +361,7 @@ class Viewer:
                                       self._contrast_started_for() is session) or
                 not self.contrast.automatic or self.contrast.explicit_window or
                 session.info.is_rgb or self.histogram_mode or
-                self.navigation is None or self.navigation.document.kind not in ("tiff", "zarr")):
+                self.navigation is None or self.navigation.document.kind not in MICROSCOPY_KINDS):
             return request
         self._contrast_started_for = ref(session)
         missing = tuple(c for c in request.channels if self.windows[c] is None)

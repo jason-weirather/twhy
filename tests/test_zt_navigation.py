@@ -468,7 +468,7 @@ def test_missing_dataset_api_has_actionable_install_hint(stack_file, monkeypatch
     import omeify
     monkeypatch.delattr(omeify, "open_dataset")
     doc = ImageDocument(stack_file[0])
-    with pytest.raises(RuntimeError, match=r"omeify>=0\.23\.1"):
+    with pytest.raises(RuntimeError, match=r"omeify>=0\.25\.0"):
         doc.initialize()
     assert doc._dataset_handle is None
 
@@ -478,9 +478,9 @@ def test_raster_rejects_ome_plane_flags(tmp_path, keyword):
     from PIL import Image as PillowImage
     path = tmp_path / "photo.png"
     PillowImage.new("RGB", (8, 8)).save(path)
-    with pytest.raises(ValueError, match="OME-TIFF and OME-Zarr"):
+    with pytest.raises(ValueError, match="OME-TIFF, OME-Zarr and CZI"):
         ImageDocument(path, **{keyword: 0})
-    with pytest.raises(ValueError, match="OME-TIFF and OME-Zarr"):
+    with pytest.raises(ValueError, match="OME-TIFF, OME-Zarr and CZI"):
         with open_image(path, **{keyword: 0}):
             pass
 

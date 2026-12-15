@@ -106,7 +106,7 @@ def run_benchmark(path, *, input_type, channel=0, series=0, group='', seeds=(0, 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path')
-    parser.add_argument('--type', required=True, choices=('ome_tiff', 'ome_zarr'))
+    parser.add_argument('--type', required=True, choices=('ome_tiff', 'ome_zarr', 'czi'))
     parser.add_argument('--channel', type=int, default=0)
     parser.add_argument('--series', type=int, default=0)
     parser.add_argument('--group', default='')

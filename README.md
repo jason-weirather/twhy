@@ -2,7 +2,7 @@
 
 **Whole-slide microscopy, ordinary images, and scientific PDFs, right in your terminal.**
 
-`twhy` is a zoomable, full-screen image viewer made of *actual terminal characters*. Open an OME-TIFF, SVS, or OME-Zarr slide, explore multichannel fluorescence and Z/T stacks, inspect a PNG, or page through a PDF. No browser, image server, X11, graphics protocol, or GPU required.
+`twhy` is a zoomable, full-screen image viewer made of *actual terminal characters*. Open an OME-TIFF, SVS, CZI, or OME-Zarr slide, explore multichannel fluorescence and Z/T stacks, inspect a PNG, or page through a PDF. No browser, image server, X11, graphics protocol, or GPU required.
 
 I had a use case for this on a remote cluster with thousands of images. Sometimes
 I just needed the tissue's shape, a rough count of regions of interest, or to tell
@@ -65,7 +65,7 @@ These are short, automatically looping recordings of `twhy` itself. Click any cl
 
 ## Install
 
-Python **3.11+**. The **PyPI distribution**, terminal command, and Python import all share the name `twhy`.
+Python **3.12+** and NumPy **2.1+**. The **PyPI distribution**, terminal command, and Python import all share the name `twhy`.
 
 Install the standalone command without changing packages in a scientific Python environment:
 
@@ -81,8 +81,10 @@ From a cloned checkout, for development:
 python -m pip install -e '.[dev]'
 ```
 
-Z/T navigation uses **Omeify 0.23.1 or newer**, installed automatically as a
-package dependency. [Z/T navigation and examples](docs/z_t_support.md).
+CZI and Z/T navigation use **Omeify 0.25.0 or newer**, installed automatically
+as a package dependency. No CZI extra or Java runtime is required. twhy 0.3.0
+is the previous compatibility release for Python 3.11 / NumPy 1.x environments.
+[Z/T navigation and examples](docs/z_t_support.md).
 
 PDF support is **included** in the standard install. No special extra or system PDF converter is needed.
 
@@ -92,6 +94,8 @@ PDF support is **included** in the standard install. No special extra or system 
 twhy photo.png                         # PNG, JPEG, WebP, and more
 twhy paper.pdf                         # page navigation and progressive detail
 twhy slide.svs                         # Aperio whole-slide RGB
+twhy slide.czi                         # ZEISS RGB, scalar or multichannel scene
+twhy experiment.czi --series 1 --z-index 2 --t-index 0
 twhy slide.ome.tif                     # OME-TIFF, grayscale or multichannel
 twhy /data/sample.ome.zarr             # local OME-Zarr
 twhy time-depth.ome.tif                # middle Z, T=0; d chooses navigation axis
@@ -118,7 +122,7 @@ one series preserves your camera and display limits. **`H`** opens the focused
 channel's histogram, with draggable lower/upper display limits; **`l`/`u`/`g`**
 remain the primary direct contrast/gamma controls in the image view.
 
-Z/T changes preserve the camera, channels, colors and contrast. OME time series
+Z/T changes preserve the camera, channels, colors and contrast. Microscopy time series
 start paused; press **P** for best-effort looping slideshow playback, **R** to set
 frames/second. Animated GIFs play and loop by default using their encoded delays.
 Manual stepping pauses playback. A new series still fits and initializes its own channels. Omitted startup indices use middle Z
@@ -129,7 +133,7 @@ pyramid. [Navigation, playback, limitations, and public test inputs](docs/z_t_su
 
 ## Why a terminal viewer?
 
-- **Whole-slide without whole-slide RAM use:** regional TIFF/SVS reads and pyramids, with bounded previews and useful zoomed-out overviews.
+- **Whole-slide without whole-slide RAM use:** regional TIFF/SVS/CZI/Zarr reads and pyramids, with bounded previews and useful zoomed-out overviews.
 - **Multichannel, not just RGB:** select channels, change pseudocolors, and adjust each marker's display window and gamma without modifying source pixels.
 - **PDFs and everyday images:** ordinary images use in-memory pyramids; PDFs refine progressively from a quick preview to higher-detail pages.
 - **Real characters:** colored `▀` half-blocks, Braille detail, shape-oriented Unicode art, and portable ASCII modes.
@@ -206,7 +210,10 @@ into separate image series in one OME-TIFF instead.
 not the terminal preview. Omeify writes each polygon's enclosing rectangle and
 masks pixels outside the polygon by default; keep the GeoJSON for the outlines.
 Use the same source image,
-series, Z/T plane, and orientation in both steps. Z/T indices are not embedded
+series, Z/T plane, and orientation in both steps. For a CZI, add
+`--type czi` to `omeify crop` and use the same zero-based scene ordinal as
+`twhy --series`; coordinates are scene-local base pixels. Crop export still
+requires known or explicitly supplied physical XY calibration. Z/T indices are not embedded
 in the anonymous GeoJSON; record them and pass matching `--z-index`/`--t-index`
 to Omeify when cropping a stack. Annotation placement follows the terminal
 grid, so zoom in before drawing for finer boundaries.
@@ -219,10 +226,16 @@ grid, so zoom in before drawing for finer boundaries.
 | OME-TIFF | Regional microscopy viewing, channels, series, Z slices and time points |
 | Aperio SVS | RGB whole-slide viewing using available stored levels |
 | OME-Zarr | Local/HTTP(S)/optional S3, regional reads, series and Z/T navigation |
+| ZEISS CZI | Regional scalar/RGB viewing, native pyramids, mosaics, scenes and Z/T; bounded downloads for remote files |
 | PNG, JPEG, WebP, BMP, TGA, PPM | Ordinary raster viewing with zoom and pan |
 | Animated GIF | Loop by default using GIF delays, with frame stepping and a bounded prepared-frame cache |
 | APNG, animated WebP | View a selected frame; interactive playback is not implemented |
 | PDF | Navigate pages; progressively improve raster detail; copy embedded text from a rectangular selection |
+
+CZI follows Omeify's supported acquisition layouts: self-contained regular scalar
+or packed RGB scenes. Uncalibrated images are viewable without inventing physical
+spacing; unsupported acquisition modes fail rather than falling back to another
+decoder.
 
 For advanced flags, channel/series semantics, color modes, cache limits, clipboard behavior, and format caveats, use the **[full reference](https://github.com/jason-weirather/twhy/blob/main/docs/reference.md)**. Architecture notes are in [docs/architecture.md](https://github.com/jason-weirather/twhy/blob/main/docs/architecture.md).
 
@@ -262,7 +275,7 @@ print(frame.to_text())
 
 ## Optional remote sources
 
-Local files are the main workflow. `twhy` also supports HTTP(S) images/PDFs (bounded download) and HTTP(S) OME-Zarr (regional chunk reads). For native S3 or S3-compatible stores, install `twhy[s3]` and use your normal AWS credentials or an endpoint override. No S3 setup is needed for local images, slides, or PDFs. [Remote input reference](https://github.com/jason-weirather/twhy/blob/main/docs/reference.md#local-and-remote-inputs).
+Local files are the main workflow. `twhy` also supports HTTP(S) images/CZI/PDFs (bounded download) and HTTP(S) OME-Zarr (regional chunk reads). For native S3 or S3-compatible stores, install `twhy[s3]` and use your normal AWS credentials or an endpoint override. No S3 setup is needed for local images, slides, or PDFs. [Remote input reference](https://github.com/jason-weirather/twhy/blob/main/docs/reference.md#local-and-remote-inputs).
 
 ## Release media and provenance
 

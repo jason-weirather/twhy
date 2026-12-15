@@ -32,7 +32,7 @@ if needed. **a** retains the earlier visible-preview auto-window behavior. An
 explicit adjustment, including a/gamma/limit editing, protects that channel from
 an automatic result already in flight. H alone does not apply a recommendation.
 
-Interactive scalar OME-TIFF and OME-Zarr sources (both ordinary 2D mIF and
+Interactive scalar OME-TIFF, OME-Zarr and CZI sources (both ordinary 2D mIF and
 Z/T stacks) try a **single bounded prepublication** estimate for each initially
 selected channel. A quick frozen-pilot/base-pixel experiment finishes before the
 first glyph frame or is abandoned after a cooperative 1.25-second budget.
@@ -58,7 +58,7 @@ is queued for sampling during rapid wheel/arrow navigation. An abandoned passive
 estimate stops at the next safe read boundary (not in the middle of a codec call).
 Cached results remain available until evicted by the existing payload cap, and
 background results **never adjust a displayed window**. Passive preparation
-pauses during OME T playback so the next frame has priority, and resumes when
+pauses during microscopy T playback so the next frame has priority, and resumes when
 playback is paused. Explicit user requests remain available. `--no-stack-contrast`
 disables automatic startup contrast and image-view focus precomputation; focus
 changes in the open histogram still wait 0.5 seconds before sampling. Explicit

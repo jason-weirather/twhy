@@ -1,4 +1,4 @@
-"""OME source lifetimes and initial-plane selection for the file frontend.
+"""Microscopy dataset lifetimes and initial-plane selection for the file frontend.
 
 Omeify alone interprets axes, pyramids and storage. This module owns no decoder
 or raw-pixel cache. Its reference-counted handle keeps one open dataset alive
@@ -17,8 +17,10 @@ if TYPE_CHECKING:
 
 def dataset_options(path, kind, *, series=0, group="", s3_endpoint_url=None,
                     s3_anonymous=False) -> dict:
-    options = {"input_type": "ome_zarr" if kind == "zarr" else "ome_tiff",
-               "series": series}
+    input_types = {"tiff": "ome_tiff", "zarr": "ome_zarr", "czi": "czi"}
+    if kind not in input_types:
+        raise ValueError(f"Unsupported microscopy dataset kind: {kind}")
+    options = {"input_type": input_types[kind], "series": series}
     if kind == "zarr":
         options["group"] = group
         options["storage_options"] = (s3_options(s3_endpoint_url, anonymous=s3_anonymous)
@@ -33,7 +35,7 @@ def open_ome_dataset(path, kind, **options) -> ImageDataset:
     if open_dataset is None:
         raise RuntimeError(
             "Z/T navigation requires Omeify's ImageDataset API. "
-            "Install omeify>=0.23.1 in this Python environment."
+            "Install omeify>=0.25.0 in this Python environment."
         )
     return open_dataset(path, **dataset_options(path, kind, **options))
 
@@ -81,7 +83,7 @@ class DatasetHandle:
 
 
 def series_count(path, kind, **options) -> int:
-    """Use public Omeify inspection once, never parse OME/NGFF in twhy.
+    """Use public Omeify inspection once, never parse source metadata in twhy.
 
     ImageDataset currently lacks series_names. This metadata-only discovery is
     separate from the persistent pixel session and is NOT repeated on Z/T steps.
@@ -92,5 +94,10 @@ def series_count(path, kind, **options) -> int:
         kwargs = dataset_options(path, kind, **options)
         kwargs.pop("input_type")
         return len(ZarrInspector(path, detail=0, **kwargs).report["series"])
+    if kind == "czi":
+        from omeify import CziInspector
+        # Scene ordinals follow Omeify's sorted native scene IDs, not the IDs
+        # themselves. Inspection enumerates all scenes without decoding pixels.
+        return len(CziInspector(path, detail=0).report["series"])
     from omeify import TiffInspector
     return TiffInspector(path, detail=0).report["file"]["series_count"]

@@ -113,7 +113,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", help="Local OME-TIFF or OME-Zarr dataset")
     parser.add_argument("--type", dest="input_type", default="ome_tiff",
-                        choices=("ome_tiff", "ome_zarr"))
+                        choices=("ome_tiff", "ome_zarr", "czi"))
     parser.add_argument("--series", type=int, default=0)
     parser.add_argument("--z-index", type=int)
     parser.add_argument("--first", type=int, default=0)

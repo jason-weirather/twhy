@@ -1,6 +1,6 @@
 """File ingress into the existing Omeify Image -> ViewSession display pipeline.
 
-OME-TIFF and Aperio SVS stay regional through Omeify TIFF readers. An ordinary
+OME-TIFF, Aperio SVS, CZI and OME-Zarr stay regional through Omeify. An ordinary
 raster or one PDF page is decoded once, given a RAM-only display pyramid,
 and wrapped through Omeify's public array API. No temporary TIFF, converter subprocess, backend
 registry, or alternative sampling/rendering path is involved.
@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 DEFAULT_PDF_DPI = 144.0
 # Explicit allowlist: do not let Pillow's EPS/PS plugins launch Ghostscript.
 RASTER_FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "GIF", "ICO", "PPM", "TGA")
+CZI_HEADER = b"ZISRAWFILE"
+MICROSCOPY_KINDS = frozenset(("tiff", "zarr", "czi"))
 TIFF_HEADERS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 # PDFium is not thread-safe, even for different documents. All twhy PDF calls,
 # including import, construction, rendering and cleanup, share this lock. Other
@@ -37,7 +39,7 @@ PDF_LOCK = RLock()
 
 def image_kind(
     path: str | Path, *, input_format: str = "auto"
-) -> Literal["tiff", "pdf", "raster", "zarr"]:
+) -> Literal["tiff", "pdf", "raster", "zarr", "czi"]:
     """Select ingress from content, not a filename extension or decoder failure."""
     if is_zarr_input(path, input_format=input_format):
         return "zarr"
@@ -45,11 +47,20 @@ def image_kind(
         raise ValueError("Remote ordinary files must be staged through resolve_input first")
     with Path(path).open("rb") as stream:
         header = stream.read(1024)
+    if header.startswith(CZI_HEADER):
+        return "czi"
     if header[:4] in TIFF_HEADERS:
         return "tiff"
     if header.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
         return "pdf"
     return "raster"
+
+
+def is_dataset_kind(path: str | Path, kind: str) -> bool:
+    """True for inputs with persistent Omeify series and Z/T navigation."""
+    return kind in {"zarr", "czi"} or (
+        kind == "tiff" and Path(path).suffix.casefold() != ".svs"
+    )
 
 
 def _index(value: int, name: str, *, minimum: int = 0) -> int:
@@ -117,7 +128,7 @@ def _raster_pixels(path: Path, frame: int, background: tuple[int, int, int]) -> 
                 return np.array(rgb, copy=True)
     except UnidentifiedImageError as error:
         raise ValueError(
-            "Unsupported or unrecognized image. Supported: OME-TIFF, PNG, JPEG, WebP, "
+            "Unsupported or unrecognized image. Supported: OME-TIFF, SVS, CZI, OME-Zarr, PNG, JPEG, WebP, "
             "BMP, GIF, ICO, PPM/PGM/PBM, TGA, and PDF. "
             "SVG, EPS/PS, HEIC/AVIF and raw camera formats are not enabled."
         ) from error
@@ -172,7 +183,7 @@ def open_image(
     required metadata and chunks. An ordinary remote file is staged once under
     max_remote_mib for the lifetime of this context. For interactive PDF work,
     use view_file(), which keeps that staged file alive through all workers.
-    OME Z/T selectors are explicit by default. first_plane=True is the frontend
+    Microscopy Z/T selectors are explicit by default. first_plane=True is the frontend
     policy used by CLI snapshots: middle Z and T=0 for unspecified present axes. It
     yields a borrowed plane Image, not necessarily a format-specific reader.
     """
@@ -197,13 +208,14 @@ def _open_resolved_image(
     s3_endpoint_url: str | None = None, s3_anonymous: bool = False,
     input_format: str = "auto", first_plane: bool = False,
 ) -> Iterator["Image"]:
-    """Open one OME/SVS series, ordinary image/frame, or rendered PDF page.
+    """Open one microscopy series, ordinary image/frame, or rendered PDF page.
 
     series and frame are zero-based; PDF page is one-based (default 1).
     Ordinary images default to frame 0, PDFs to 144 DPI, transparency to white.
     Options for another input kind are rejected instead of silently ignored.
     OME-TIFF uses OMETiffReader; .svs TIFFs use AperioSVSReader. Both retain
     the source levels and regional reads without constructing a RAM pyramid.
+    CZI uses CZIReader and OME-Zarr uses OMEZarrReader, with the same contract.
 
     Other inputs are eagerly decoded into RAM, retaining the original decoded
     base resolution and area-mean overview levels. PDF resolution is fixed when
@@ -232,14 +244,14 @@ def _open_resolved_image(
     matte = _background(background)
     if not isinstance(first_plane, bool):
         raise TypeError("first_plane must be boolean")
-    is_ome = kind == "zarr" or kind == "tiff" and path.suffix.casefold() != ".svs"
+    is_dataset = is_dataset_kind(path, kind)
     if group and kind != "zarr":
         raise ValueError("--group only applies to OME-Zarr")
-    if not is_ome and (z_index is not None or t_index is not None):
-        raise ValueError("--z-index and --t-index only apply to OME-TIFF and OME-Zarr")
-    if first_plane and is_ome:
+    if not is_dataset and (z_index is not None or t_index is not None):
+        raise ValueError("--z-index and --t-index only apply to OME-TIFF, OME-Zarr and CZI")
+    if first_plane and is_dataset:
         if page is not None or frame is not None or pdf_dpi is not None or background is not None:
-            raise ValueError("OME inputs use --series/--z-index/--t-index; "
+            raise ValueError("Dataset inputs use --series/--z-index/--t-index; "
                              "PDF/raster options do not apply")
         from .ome_navigation import initial_plane, open_ome_dataset
         with open_ome_dataset(path, kind, series=series, group=group,
@@ -247,6 +259,13 @@ def _open_resolved_image(
                               s3_anonymous=s3_anonymous) as dataset:
             with initial_plane(dataset, z_index=z_index, t_index=t_index) as image:
                 yield image
+        return
+    if kind == "czi":
+        if page is not None or frame is not None or pdf_dpi is not None or background is not None:
+            raise ValueError("CZI uses --series/--z-index/--t-index, not PDF/raster options")
+        from omeify import CZIReader
+        with CZIReader(path, series=series, z=z_index, t=t_index) as image:
+            yield image
         return
     if kind == "zarr":
         if page is not None or frame is not None or pdf_dpi is not None or background is not None:
@@ -279,7 +298,7 @@ def _open_resolved_image(
         return
     if series != 0:
         raise ValueError(
-            "--series applies only to OME-TIFF; use --page for PDF or --frame for images"
+            "--series applies only to microscopy inputs; use --page for PDF or --frame for images"
         )
     if kind == "pdf":
         if frame is not None:

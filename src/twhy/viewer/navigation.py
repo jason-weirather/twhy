@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from .._validation import positive_integer
 from ..image_document import DocumentItem, ImageDocument
+from ..image_input import MICROSCOPY_KINDS
 from ..pdf_workers import DEFAULT_PDF_CACHE_PAGES, PdfWorkers
 from ..view_info import ReadBudgetExceeded
 from ..view_session import ViewSession
@@ -274,7 +275,7 @@ class DocumentNavigation:
             self._target_auto = False
         else:
             self.target_z = self.target_t = None
-            self._target_auto = self.document.is_ome
+            self._target_auto = self.document.is_dataset
         # Keep a small PDF neighborhood, not every page traversed so far.
         wanted = {self.target, *self._neighbors()}
         for old in tuple(self.cache):
@@ -339,7 +340,7 @@ class DocumentNavigation:
             try:
                 # One loader; repeated keys replace the requested destination,
                 # including both Z and T. A queued old plane is never relabelled.
-                if self.document.is_ome and not auto:
+                if self.document.is_dataset and not auto:
                     from functools import partial
                     load = partial(self.document.load_plane, index,
                                    z_index=z_index, t_index=t_index)
@@ -449,7 +450,7 @@ class DocumentNavigation:
             viewer.frame, viewer.cell_lines = None, []
             viewer.viewport = None
             viewer.canvas._drag = None
-            if self.document.kind in {"tiff", "zarr"}:
+            if self.document.kind in MICROSCOPY_KINDS:
                 viewer.selected_channels = (0,)
                 viewer.focused_channel = 0
                 viewer.channel_control.first_channel = 0
@@ -602,9 +603,9 @@ class DocumentNavigation:
             if axis.size > 1:
                 index = self.active.z_index if axis.name == "Z" else self.active.t_index
                 text += f" | {axis.name} {index}/{axis.size - 1}"
-        if compact and doc.is_ome:
+        if compact and doc.is_dataset:
             text = ""
-        if self.loading and not doc.is_ome:
+        if self.loading and not doc.is_dataset:
             text += f" | opening {doc.label} {self.target}"
             if self.target == self.active.index:
                 text += f" Z={self.target_z} T={self.target_t}"

@@ -11,7 +11,7 @@ from prompt_toolkit.output import ColorDepth
 
 from . import __version__
 from .channel_colors import apply_channel_colors, channel_palette, parse_color
-from .image_input import image_kind, open_image, pdf_raster_shape
+from .image_input import MICROSCOPY_KINDS, image_kind, open_image, pdf_raster_shape
 from .pdf_workers import DEFAULT_PDF_MAX_DPI, pdf_dpi_steps
 from .intensity_window import IntensityWindow
 from .terminal_capabilities import available_color_depth, resolve_auto_mode
@@ -48,12 +48,12 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
 @click.argument("input_path", type=str)
 @click.version_option(__version__)
 @click.option("--series", type=click.IntRange(min=0), default=0,
-              help="Zero-based OME-TIFF/SVS/OME-Zarr image series.")
+              help="Zero-based OME-TIFF/SVS/OME-Zarr series or CZI scene ordinal.")
 @click.option("--group", default="", help="OME-Zarr group under the store root (plate/well/etc.).")
 @click.option("--z-index", type=click.IntRange(min=0),
-              help="Initial OME-TIFF/Zarr Z plane, zero-based; default middle section.")
+              help="Initial OME-TIFF/Zarr/CZI Z plane, zero-based; default middle section.")
 @click.option("--t-index", type=click.IntRange(min=0),
-              help="Initial OME-TIFF/Zarr time point, zero-based; default first point.")
+              help="Initial OME-TIFF/Zarr/CZI time point, zero-based; default first point.")
 @click.option("--input-format", type=click.Choice(["auto", "zarr"]), default="auto",
               help="Use zarr for URL store roots without a .zarr suffix.")
 @click.option("--max-remote-mib", type=click.FloatRange(min=0, min_open=True),
@@ -66,7 +66,7 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
 @click.option("--frame", "frame_index", type=click.IntRange(min=0),
               help="Zero-based raster frame; animated GIFs can play from this frame.")
 @click.option("--autoplay/--no-autoplay", default=None,
-              help="Interactive: animated GIFs loop by default; OME time series start paused.")
+              help="Interactive: animated GIFs loop by default; microscopy time series start paused.")
 @click.option("--play-fps", type=click.FloatRange(min=0.1, max=30),
               help="Slideshow rate in FPS; GIF defaults to its recorded frame delays.")
 @click.option("--pdf-max-dpi", type=click.FloatRange(min=0, min_open=True),
@@ -158,7 +158,7 @@ def main(
     output_png_clip: Path | None, output_geojson_clip: Path | None,
     clipboard: str | None, clip_source: str | None,
 ) -> None:
-    """Explore OME-TIFF, Aperio SVS, ordinary images, or PDFs as terminal text.
+    """Explore OME-TIFF, Aperio SVS, CZI, OME-Zarr, images or PDFs as terminal text.
 
     Wheel/+/- zoom, arrows or mouse drag pan, c toggles the channel panel.
     d chooses the available Z/T/Series navigation axis; [/] step and p jumps.
@@ -237,7 +237,7 @@ def main(
             path = source.path
             kind = image_kind(path, input_format="zarr" if source.is_zarr else "auto")
             name = source.label
-            if kind in {"tiff", "zarr"}:
+            if kind in MICROSCOPY_KINDS:
                 name += f" | series {series}"
             elif kind == "pdf":
                 dpi = pdf_dpi_steps(DEFAULT_PDF_MAX_DPI if pdf_max_dpi is None else pdf_max_dpi)[-1]
@@ -286,7 +286,8 @@ def main(
             ):
                 selection = image.plane_selection
                 if selection is not None and (z_index is not None or t_index is not None):
-                    click.echo(f"OME plane: series {series}, Z={selection.z}, "
+                    label = "CZI" if kind == "czi" else "OME"
+                    click.echo(f"{label} plane: series {series}, Z={selection.z}, "
                                f"T={selection.t} (zero-based; None means absent).", err=True)
                 if kind == "pdf" and viewport is not None:
                     # --region stays on the quick-preview coordinate grid even when

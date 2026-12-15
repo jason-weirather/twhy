@@ -1,13 +1,13 @@
 # Depth and time navigation
 
 Browse the Z sections, time points, and independent image series in an
-OME-TIFF or OME-Zarr without converting the source. Omeify handles storage and
+OME-TIFF, OME-Zarr or CZI without converting the source. Omeify handles storage and
 metadata; twhy keeps your camera and display settings as you move between planes.
 
 ## Installation
 
-Python 3.11+ is required. Install twhy normally; it automatically installs the
-compatible published **Omeify 0.23.1+**. No separate source checkout or Java
+Python 3.12+ and NumPy 2.1+ are required. Install twhy normally; it automatically installs the
+compatible **Omeify 0.25.0+** once published. No CZI extra or Java
 runtime is needed.
 
 ```bash
@@ -20,7 +20,7 @@ To run the integration tests from a development checkout:
 ```bash
 python -m pip install -e '.[dev]'
 python -m pip check
-python -m pytest -q tests/test_zt*.py tests/test_playback*.py tests/test_contrast*.py
+python -m pytest -q tests/test_zt*.py tests/test_playback*.py tests/test_contrast*.py tests/test_czi.py
 ```
 
 Optional S3 access uses `twhy[s3]`; ordinary local and HTTP(S) Zarr does not.
@@ -43,7 +43,8 @@ than one image series. `[` / `]` then switch entire series, not just Z planes;
 `p` followed by a zero-based series index jumps directly. Use `d` again to
 choose Z or T within the new series. Entering another series fits its image,
 resets its selected channels and uses middle Z / T=0; Z/T steps within the
-same series preserve display settings. This works in OME-TIFF and OME-Zarr.
+same series preserve display settings. This works in OME-TIFF, OME-Zarr and CZI.
+CZI `--series` is the ordinal of sorted native scene IDs, not the native ID.
 
 Z, T and series indices are zero-based. A displayed `Z 4/8` means index four,
 last index eight, nine planes total. PDF pages remain one-based and retain their
@@ -52,12 +53,13 @@ control. Z is active initially when it has multiple sections; otherwise T,
 otherwise Series. Index limits never wrap when stepping manually. Playback wraps T and animated GIF frames,
 but never skips time points merely to catch up with the clock.
 
-Opening an OME image without indices starts at middle Z (`size // 2`) and T=0:
+Opening a microscopy dataset without indices starts at middle Z (`size // 2`) and T=0:
 
 ```bash
 twhy stack.ome.tif
 twhy stack.ome.tif --z-index 4 --t-index 2
 twhy experiment.zarr --z-index 4 --t-index 2
+twhy experiment.czi --series 1 --z-index 4 --t-index 2
 twhy experiment.zarr --z-index 4 --t-index 2 --snapshot --ansi -o plane.ansi
 ```
 
@@ -86,7 +88,7 @@ XY levels remain usable; large exact sections without a cheap XY overview can
 use the existing clearly labelled bounded sampled/runtime display overviews.
 There is no automatic coarse-volume substitution in this implementation.
 
-One dataset session stays open across Z/T changes. Its decoded TIFF segments or
+One dataset session stays open across Z/T changes. Its decoded TIFF segments, CZI subblocks or
 Zarr chunks remain reusable across channels and depth/time positions. twhy no
 longer clears the source cache on ordinary channel/level switches. Display preview
 and overview caches are separate, plane-local ViewSession data. They are released
@@ -113,7 +115,7 @@ pixels, but can repeat metadata requests. It is not repeated on Z/T changes.
 
 ## Time-series slideshow and animated GIFs
 
-**OME-TIFF and OME-Zarr:** An image with more than one time point opens paused.
+**OME-TIFF, OME-Zarr and CZI:** An image with more than one time point opens paused.
 **P** plays/pauses the T dimension, leaving Z, camera, channels, contrast,
 gamma and rendering mode unchanged. The default is a **2 fps slideshow**, not a
 claim to reproduce acquisition time. `--play-fps 3` or **R** chooses 0.1..30
@@ -136,7 +138,7 @@ is slower than the requested rate, observed playback slows without skipping
 frames or queueing an unbounded backlog. Mouse click-and-drag panning can span
 frame changes without stopping playback or resetting the drag anchor; a new
 series or changed image geometry still ends the gesture. Actual observed FPS
-is therefore not guaranteed. No timestamps are invented for OME time points
+is therefore not guaranteed. No timestamps are invented for microscopy time points
 or compared to wall-clock acquisition time. A failed read pauses playback and preserves the
 last usable view. Selection, histogram mode, editing a playback rate, or explicit
 navigation also pauses playback.
@@ -146,16 +148,16 @@ compositing through Pillow, not a homegrown GIF codec. Immutable RGB display
 pyramids are retained under a **64 MiB LRU byte budget**, with at most one
 next-frame preparation queued using the existing source-loader executor. The
 active frame and transient Pillow decoding/pyramid scratch are additional RAM.
-Evicted frames are lazily decoded again. Omeify's existing TIFF/Zarr source cache
+Evicted frames are lazily decoded again. Omeify's existing TIFF/Zarr/CZI source cache
 remains separate and persistent throughout T navigation; there is no second
-OME decoder or T-volume memory cache.
+microscopy decoder or T-volume memory cache.
 
-**Continuous OME playback performance:** While a T slideshow is playing, the
+**Continuous microscopy playback performance:** While a T slideshow is playing, the
 idle render worker does not build whole-frame overviews or prepare passive
 histograms that could compete with the next frame. Pausing resumes normal
 idle preparation. There is no new decoder thread, prefetch queue,
 cache enlargement, or frame skipping. Omeify's existing optional prefetch
-is deliberately not activated: its shared 64 MiB native cache can fill with
+is deliberately not activated: its shared 512 MiB native cache can fill with
 demanded blocks, after which speculative blocks are not admitted. Increasing
 thread count without addressing cache residency would add work, not fix a
 throughput cliff.
@@ -255,7 +257,7 @@ backend is missing. See `docs/validation.md` for what was actually executed.
 
 ## Stable contrast and uninterrupted presentation
 
-For OME-TIFF and OME-Zarr intensity sources, including ordinary 2D images,
+For OME-TIFF, OME-Zarr and CZI intensity sources, including ordinary 2D images,
 a bounded base-pixel-guided estimate runs **before the first frame**, when fast
 enough. Otherwise the initial preview estimate is retained. In neither case
 does a later background computation silently change the displayed limits.

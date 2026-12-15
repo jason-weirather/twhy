@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .image_input import _background, _index, array_image, image_kind, open_image, pdf_page_count
+from .image_input import (
+    _background, _index, array_image, image_kind, is_dataset_kind, open_image, pdf_page_count,
+)
 from .raster_animation import GIFAnimation, is_gif
 from .ome_navigation import DatasetHandle, initial_plane, series_count
 from .pdf_workers import DEFAULT_PDF_MAX_DPI, pdf_dpi_steps
@@ -67,7 +69,7 @@ class DocumentItem:
 
 
 class ImageDocument:
-    """Read one selected page/series; never scan pixels in the other OME series.
+    """Read one selected page/series; never scan pixels in the other microscopy series.
 
     load() may run in a source-loader thread. PDF refinement uses independent
     spawned processes; from_arrays() receives only completed owned RAM pyramids.
@@ -91,14 +93,13 @@ class ImageDocument:
         self.frame = None if frame is None else _index(frame, "frame")
         self.background = _background(background)
         self._background_option = background
-        self.is_ome = (self.kind == "zarr" or
-                       self.kind == "tiff" and self.path.suffix.casefold() != ".svs")
+        self.is_dataset = is_dataset_kind(self.path, self.kind)
         if group and self.kind != "zarr":
             raise ValueError("--group applies only to OME-Zarr")
-        if (z_index is not None or t_index is not None) and not self.is_ome:
-            raise ValueError("--z-index and --t-index apply only to OME-TIFF and OME-Zarr")
-        if self.is_ome and (page is not None or frame is not None or background is not None):
-            raise ValueError("OME inputs use --series/--z-index/--t-index; "
+        if (z_index is not None or t_index is not None) and not self.is_dataset:
+            raise ValueError("--z-index and --t-index apply only to OME-TIFF, OME-Zarr and CZI")
+        if self.is_dataset and (page is not None or frame is not None or background is not None):
+            raise ValueError("Dataset inputs use --series/--z-index/--t-index; "
                              "PDF/raster options do not apply")
         if self.kind != "pdf" and pdf_max_dpi is not None:
             raise ValueError("--pdf-max-dpi applies only to PDF")
@@ -147,7 +148,7 @@ class ImageDocument:
             self.count = (pdf_page_count(self.path) if self.kind == "pdf" else
                           series_count(self.path, self.kind, series=self.series, group=self.group,
                                        s3_endpoint_url=self.s3_endpoint_url,
-                                       s3_anonymous=self.s3_anonymous) if self.is_ome else
+                                       s3_anonymous=self.s3_anonymous) if self.is_dataset else
                           len(item.image.series_names) if self.kind == "tiff" else
                           self.animation.count if self.kind == "gif" else 1)
             self.validate_index(self.initial_index)
@@ -159,10 +160,10 @@ class ImageDocument:
             raise
 
     def load(self, index: int) -> DocumentItem:
-        """Open one quick preview or one region-readable OME series."""
+        """Open one quick preview or one region-readable microscopy series."""
         if self.count:
             self.validate_index(index)
-        if self.is_ome:
+        if self.is_dataset:
             # Startup selectors apply only at startup; a different series starts
             # at middle Z and T=0, never with invalid old-series indices.
             return self.load_plane(index, z_index=self.z_index if not self.count else None,
@@ -174,7 +175,7 @@ class ImageDocument:
                 image = stack.enter_context(array_image(self.animation.arrays(index)))
             else:
                 image = stack.enter_context(open_image(
-                    self.path, series=index if self.kind in {"tiff", "zarr"} else self.series,
+                    self.path, series=index if self.kind == "tiff" else self.series,
                     page=index if self.kind == "pdf" else self.page, frame=self.frame,
                     pdf_dpi=dpi, background=self._background_option, group=self.group,
                     z_index=self.z_index, t_index=self.t_index,
@@ -190,7 +191,7 @@ class ImageDocument:
 
     def load_plane(self, index: int, *, z_index=None, t_index=None) -> DocumentItem:
         """Select from the same session, retaining the old owner during handoff."""
-        if not self.is_ome:
+        if not self.is_dataset:
             raise ValueError("This document has no Z/T source")
         if self.count:
             self.validate_index(index)
