@@ -59,7 +59,7 @@ def write_series(path):
 @asynccontextmanager
 async def browsing(path, **kwargs):
     doc = ImageDocument(path, **{key: value for key, value in kwargs.items()
-                                if key in ("page", "series", "pdf_max_dpi")})
+                                if key in ("page", "series", "pdf_max_dpi", "capture_warnings")})
     initial = doc.initialize()
     nav = DocumentNavigation(doc, initial, cache_pages=kwargs.get("cache_pages", 1),
                              auto_invert=True)
@@ -596,3 +596,61 @@ def test_snapshot_region_uses_initial_preview_coordinates(tmp_path, monkeypatch)
     assert view.y == pytest.approx(12 * shape[0] / initial_y)
     assert view.width == pytest.approx(20 * shape[1] / initial_x)
     assert view.height == pytest.approx(18 * shape[0] / initial_y)
+
+
+async def test_reader_warning_follows_presented_series(tmp_path, monkeypatch):
+    import warnings
+
+    import omeify
+
+    path = tmp_path / "series.ome.tif"
+    write_series(path)
+    original = omeify.open_dataset
+
+    def warn_on_open(*args, **kwargs):
+        if kwargs["series"] == 1:
+            for _ in range(2):
+                warnings.warn_explicit(f"{path} has conflicting\nmetadata\x1b[2J",
+                                       UserWarning, omeify.__file__, 1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(omeify, "open_dataset", warn_on_open)
+    previous = warnings.showwarning
+    async with browsing(path, capture_warnings=True) as (nav, viewer, pipe, _, task):
+        assert "w:warning" not in viewer._title()
+        await send(pipe, "]", viewer, task)
+        await eventually(lambda: nav.presented_position[0] == 1, task)
+        assert warnings.showwarning is previous
+        assert "w:warning" in viewer._title()
+        frame = viewer.frame
+        await send(pipe, "w", viewer, task)
+        assert viewer.show_warnings and viewer.frame is frame
+        detail = viewer._warning_text()
+        assert detail.count("conflicting?metadata?[2J") == 1
+        assert str(tmp_path) not in detail and "\x1b" not in detail
+        await send(pipe, "w", viewer, task)
+        assert not viewer.show_warnings
+        await send(pipe, "w]", viewer, task)
+        await eventually(lambda: nav.presented_position[0] == 2, task)
+        assert not viewer.show_warnings and "w:warning" not in viewer._title()
+
+
+def test_warning_scope_preserves_other_warnings_and_restores_on_error(tmp_path):
+    import warnings
+
+    import omeify
+
+    from twhy.ome_navigation import _reader_warnings
+
+    with warnings.catch_warnings(record=True) as other:
+        warnings.simplefilter("always")
+        previous = warnings.showwarning
+        with pytest.raises(ValueError, match="failed"), _reader_warnings(tmp_path) as messages:
+            warnings.warn_explicit("outside", UserWarning, __file__, 1)
+            warnings.warn_explicit("numerics", RuntimeWarning, omeify.__file__, 1)
+            warnings.warn_explicit("reader", UserWarning, omeify.__file__, 1)
+            raise ValueError("failed")
+        assert previous is warnings.showwarning
+        warnings.warn_explicit("after", UserWarning, omeify.__file__, 1)
+        assert messages == ["reader"]
+        assert [str(w.message) for w in other] == ["outside", "numerics", "after"]

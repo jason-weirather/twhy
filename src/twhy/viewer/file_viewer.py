@@ -47,6 +47,7 @@ async def _view_resolved_file(path, *, series=0, page=None, frame=None, pdf_max_
                     clip_source=clip_source, clip_overwrite=clip_overwrite)
     clip_options(**clipping)
     document = ImageDocument(path, series=series, page=page, frame=frame,
+                             capture_warnings=True,
                              pdf_max_dpi=pdf_max_dpi, background=background,
                              group=group, z_index=z_index, t_index=t_index,
                              input_format=input_format, s3_endpoint_url=s3_endpoint_url,

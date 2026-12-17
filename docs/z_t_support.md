@@ -6,7 +6,7 @@ keeps your camera and display settings as you move between planes.
 
 ## Installation
 
-Python 3.12+ and NumPy 2.1+ are required. twhy 0.5.0 installs
+Python 3.12+ and NumPy 2.1+ are required. twhy 0.5.1 installs
 `omeify>=0.31.1,<0.32` automatically. No CZI extra or Java runtime is needed.
 
 ```bash

@@ -19,7 +19,7 @@ checks, not pixel measurements from the rendered text.
 ## Install
 
 Python **3.12+** and NumPy **2.1+**. The **PyPI distribution**, terminal command, and Python import
-are all named **`twhy`**. twhy 0.5.0 installs `omeify>=0.31.1,<0.32`
+are all named **`twhy`**. twhy 0.5.1 installs `omeify>=0.31.1,<0.32`
 for all microscopy formats, including CZI and iSyntax.
 [Z/T installation and validation](z_t_support.md).
 
@@ -159,6 +159,13 @@ remote stores are read-only. HTTP(S) servers require ordinary GET access to
 metadata/chunk paths (and byte-range support for sharded input).
 
 ### Microscopy selection and coordinates
+
+When Omeify issues a reader warning while opening a microscopy series, the
+interactive title shows **`! w:warning`**. Press **`w`** to read the warning
+over the image and **`w`** or **Esc** to dismiss it. The indicator stays with
+the displayed series, including when stepping through Z or T. The warning panel
+does not change the camera or appear in clips. Snapshots and Python
+`open_image()` calls keep their normal warning behavior.
 
 Microscopy series, Z and T indices are zero-based. `--group` selects an
 OME-Zarr image subtree. The CLI chooses middle Z (`size // 2`) and T=0

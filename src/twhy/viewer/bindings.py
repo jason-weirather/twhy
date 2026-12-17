@@ -43,12 +43,20 @@ def create_bindings(viewer: "Viewer") -> KeyBindings:
     def quit_viewer(event: KeyPressEvent) -> None:
         event.app.exit()
 
+    @bindings.add("w", filter=browsing)
+    def reader_warnings(event: KeyPressEvent) -> None:
+        viewer.show_warnings = bool(viewer._reader_warnings()) and not viewer.show_warnings
+        event.app.invalidate()
+
     @bindings.add("escape", eager=True)
     def cancel(event: KeyPressEvent) -> None:
         if viewer.editing is not None:
             viewer.cancel_edit()
         elif viewer.selecting:
             viewer.clipping.end()
+        elif viewer.show_warnings:
+            viewer.show_warnings = False
+            event.app.invalidate()
         elif viewer.histogram_mode:
             viewer.toggle_histogram()
         elif viewer.image_only:

@@ -36,6 +36,7 @@ class DocumentItem:
         self.index, self.dpi, self.nbytes = index, dpi, nbytes
         self.dataset = dataset
         self._dataset_handle = handle
+        self.reader_warnings = handle.reader_warnings if handle is not None else ()
         selection = None if dataset is None else image.plane_selection
         self.z_index = None if selection is None else selection.z
         self.t_index = None if selection is None else selection.t
@@ -81,7 +82,8 @@ class ImageDocument:
                  background=None, group: str = "", z_index: int | None = None,
                  t_index: int | None = None, s3_endpoint_url: str | None = None,
                  s3_anonymous: bool = False, input_format: str = "auto",
-                 source_name: str | None = None) -> None:
+                 source_name: str | None = None, capture_warnings: bool = False) -> None:
+        self.capture_warnings = capture_warnings
         self.path = str(path) if remote_scheme(path) else Path(path).resolve()
         self.input_format = input_format
         self.kind = image_kind(self.path, input_format=input_format)
@@ -197,6 +199,7 @@ class ImageDocument:
             owner = previous.retain() if previous is not None and previous.index == index else None
         if owner is None:
             owner = DatasetHandle(self.path, self.kind, series=index, group=self.group,
+                                  capture_warnings=self.capture_warnings,
                                   input_format=self.input_format,
                                   s3_endpoint_url=self.s3_endpoint_url,
                                   s3_anonymous=self.s3_anonymous)

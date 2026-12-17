@@ -100,6 +100,7 @@ class Viewer:
         self.panel_requested = True
         self.image_only = False
         self.show_help = False
+        self.show_warnings = False
         self.editing: str | None = None
         self.histogram_mode = False
         self.contrast = ContrastController(self, config=contrast_config, automatic=stack_contrast,
@@ -197,6 +198,14 @@ class Viewer:
                 filter=Condition(lambda: self.image_only and self.activity_pending),
             ),
         ), Float(
+            left=0, right=0, top=0,
+            content=ConditionalContainer(
+                Window(FormattedTextControl(self._warning_text), wrap_lines=True,
+                       style="class:warning", always_hide_cursor=True),
+                filter=Condition(lambda: self.show_warnings and bool(self._reader_warnings())
+                                 and not self.selecting and self.editing is None),
+            ),
+        ), Float(
             left=0, right=0, bottom=0, height=1,
             content=ConditionalContainer(self.entry, filter=Condition(
                 lambda: self.image_only and self.editing is not None)),
@@ -207,6 +216,7 @@ class Viewer:
             input=input, output=output, min_redraw_interval=1 / 30,
             color_depth=configured_color_depth(),
             style=Style.from_dict({
+                "warning": "bg:#382d18 #ffe0a0",
                 "image": "bg:#000000 #eeeeee", "title": "bg:#253247 #ffffff bold",
                 "panel": "bg:#141c29 #bdc8da", "panel.title": "#83d5c8 bold",
                 "panel.selected": "bg:#31415b #ffffff bold", "divider": "#405570",
@@ -818,6 +828,7 @@ class Viewer:
         if target == self.image_only:
             return
         self.image_only = target
+        self.show_warnings = False
         self.message = ("Full-terminal image mode. Press f or Esc to return."
                         if self.image_only else "Viewer controls restored.")
         if self.application is not None:
@@ -968,11 +979,24 @@ class Viewer:
         self.application.layout.focus(self.canvas)
         self.application.invalidate()
 
+    def _reader_warnings(self) -> tuple[str, ...]:
+        if self.navigation is None:
+            return ()
+        if self.frame is not None and not self.histogram_mode:
+            return self.navigation.presented_warnings
+        return self.navigation.active.reader_warnings
+
+    def _warning_text(self) -> str:
+        return " Reader warnings   [w / Esc to close]\n" + "\n".join(
+            " • " + safe_label(text) for text in self._reader_warnings()
+        )
+
     def _title(self) -> str:
         info = self.session.info
         name = (self.navigation.presented_name if self.navigation is not None
                 and self.frame is not None and not self.histogram_mode else info.name)
-        return (f" twhy | {safe_label(name)} "
+        badge = "! w:warning | " if self._reader_warnings() else ""
+        return (f" twhy | {badge}{safe_label(name)} "
                 f"| {'RGB' if info.is_rgb else str(len(info.channels)) + ' channels'}")
 
     def _status(self) -> str:

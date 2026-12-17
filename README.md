@@ -81,7 +81,7 @@ From a cloned checkout, for development:
 python -m pip install -e '.[dev]'
 ```
 
-twhy 0.5.0 installs `omeify>=0.31.1,<0.32` for microscopy inputs.
+twhy 0.5.1 installs `omeify>=0.31.1,<0.32` for microscopy inputs.
 No CZI extra or Java runtime is required. Use twhy 0.3.0 for older
 Python 3.11 / NumPy 1.x environments.
 [Z/T navigation and examples](docs/z_t_support.md).
@@ -152,6 +152,7 @@ pyramid. [Navigation, playback, limitations, and public test inputs](docs/z_t_su
 | Action | Key or gesture |
 |---|---|
 | Zoom; pan; fit image | Wheel or `+`/`-`; arrows or drag; `r`/Home |
+| Read a series warning when `! w:warning` appears | `w` opens details, `w` or Esc closes them |
 | Choose navigation dimension | `d`, or click Z / T / Series in the navigation bar |
 | Step/jump within that dimension | `]` / `[` or PageDown / PageUp; `p` to jump (PDF pages remain one-based) |
 | GIF / time playback | `P` plays/pauses; `R` sets 0.1–30 frames/s; animated GIFs loop by default |

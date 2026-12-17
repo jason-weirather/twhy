@@ -310,3 +310,50 @@ def test_terminal_mixed_regions_private_geojson_png_and_ascii(tmp_path):
     output = transcript.getvalue()
     assert "Traceback" not in output
     assert "\x1b[?1049l" in output and "\x1b[?1006l" in output and "\x1b[?25h" in output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX pseudo-terminal test")
+def test_surplus_channel_warning_stays_inside_viewer(tmp_path):
+    from copy import deepcopy
+    from xml.etree import ElementTree as ET
+
+    import numpy as np
+    import omeify
+    import tifffile
+    from packaging.version import Version
+
+    if Version(omeify.__version__) < Version("0.31.4"):
+        pytest.skip("Surplus channel recovery requires Omeify 0.31.4")
+    pexpect = pytest.importorskip("pexpect")
+    path = tmp_path / "field.ome.tif"
+    tifffile.imwrite(path, np.arange(1024, dtype=np.uint16).reshape(32, 32),
+                     ome=True, metadata={"PhysicalSizeX": 0.65, "PhysicalSizeY": 0.65})
+    root = ET.fromstring(tifffile.tiffcomment(path))
+    pixels = root.find("./{*}Image/{*}Pixels")
+    extra = deepcopy(pixels.find("{*}Channel"))
+    extra.set("ID", "Channel:0:1")
+    pixels.insert(1, extra)
+    tifffile.tiffcomment(path, ET.tostring(root, encoding="utf-8"))
+
+    terminal = pexpect.spawn(
+        sys.executable, ["-m", "twhy", str(path)], encoding="utf-8", timeout=15,
+        dimensions=(24, 90), env={**os.environ, "TERM": "xterm-256color"},
+    )
+    transcript = io.StringIO()
+    terminal.logfile_read = transcript
+    try:
+        terminal.expect("w:warning")
+        terminal.expect(r"Image \| L0")
+        assert "Surplus OME" not in transcript.getvalue()
+        terminal.send("w")
+        terminal.expect("Reader warnings")
+        terminal.expect("Surplus OME")
+        terminal.send("\x1b")
+        terminal.expect("w:warning")
+        terminal.send("q")
+        terminal.expect(pexpect.EOF)
+    finally:
+        terminal.close(force=True)
+    assert terminal.exitstatus == 0
+    assert "UserWarning:" not in transcript.getvalue()
+    assert "\x1b[?1049l" in transcript.getvalue()

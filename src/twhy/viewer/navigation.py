@@ -43,6 +43,7 @@ class DocumentNavigation:
         self.active = initial
         self.presented_position = initial.position
         self.presented_name = self.document.item_name(initial)
+        self.presented_warnings = initial.reader_warnings
         self._rollback = None
         self.session = self._session(initial)
         self.target = initial.index
@@ -426,6 +427,8 @@ class DocumentNavigation:
             self._blocked_upgrade = None
             self.error = ""
         self.document.activate(item)
+        if not same_series:
+            viewer.show_warnings = False
         if not same_series and not plane_change and viewer.editing in (
                 "destination", "lower", "upper", "gamma"):
             # Numeric limits belong to the source/channel that opened the editor.
@@ -470,6 +473,7 @@ class DocumentNavigation:
             if viewer.frame is None:
                 self.presented_position = item.position
                 self.presented_name = self.document.item_name(item)
+                self.presented_warnings = item.reader_warnings
         if not plane_change:
             viewer.message = (f"Detail ready: {item.dpi:g} DPI. Zoom and contrast preserved."
                               if same_page and item.dpi else
@@ -511,6 +515,7 @@ class DocumentNavigation:
         """Publish labels with completed pixels; then consider PDF refinements."""
         self.presented_position = self.active.position
         self.presented_name = self.document.item_name(self.active)
+        self.presented_warnings = self.active.reader_warnings
         self._release_rollback()
         if hasattr(self.viewer, "playback"):
             self.viewer.playback.presented(self.active.position)
