@@ -1,8 +1,5 @@
 """Aperio SVS ingress uses Omeify's regional RGB reader, never an eager raster."""
 
-import sys
-from types import ModuleType
-
 import numpy as np
 import pytest
 import tifffile
@@ -60,37 +57,15 @@ def test_independent_aperio_fixture_has_stored_levels(tmp_path):
             np.testing.assert_array_equal(level.asarray(), expected)
 
 
-@pytest.mark.parametrize("suffix", [".svs", ".SVS"])
-def test_svs_tiff_magic_selects_aperio_not_ome_or_pillow(tmp_path, monkeypatch, suffix):
-    """Routing works without depending on an actual decoder or full-slide input."""
+@pytest.mark.parametrize("suffix", [".svs", ".SVS", ".tif", ".bin"])
+def test_aperio_detection_and_associated_series_are_content_based(tmp_path, suffix):
     path = tmp_path / ("synthetic" + suffix)
-    path.write_bytes(b"II*\x00some synthetic bytes")
+    arrays = synthetic_svs(path)
     assert image_kind(path) == "tiff"
-    calls = []
-    sentinel = object()
-
-    class Aperio:
-        def __init__(self, path_arg, *, series):
-            calls.append((path_arg, series))
-
-        def __enter__(self):
-            return sentinel
-
-        def __exit__(self, *args):
-            calls.append("closed")
-
-    omeify = ModuleType("omeify")
-    omeify.AperioSVSReader = Aperio
-    monkeypatch.setitem(sys.modules, "omeify", omeify)
-
-    def no_eager_decode(*args, **kwargs):
-        raise AssertionError("A TIFF must not be eagerly decoded as an ordinary raster")
-
-    monkeypatch.setattr("twhy.image_input.image_pyramid", no_eager_decode)
-    monkeypatch.setattr(PILImage, "open", no_eager_decode)
-    with open_image(path, series=2) as image:
-        assert image is sentinel
-    assert calls == [(path, 2), "closed"]
+    with open_image(path, series=1) as image:
+        assert image.input_format == "svs"
+        np.testing.assert_array_equal(image.asarray(), arrays[-1])
+    assert not image.is_open
 
 
 def test_svs_suffix_does_not_override_non_tiff_content(tmp_path):
@@ -103,9 +78,6 @@ def test_svs_suffix_does_not_override_non_tiff_content(tmp_path):
 
 
 def test_real_svs_regional_pyramid_and_rgb_semantics(tmp_path, monkeypatch):
-    pytest.importorskip("omeify")
-    from omeify import AperioSVSReader
-
     path = tmp_path / "pyramid.SVS"
     levels = synthetic_svs(path)
     before = path.read_bytes()
@@ -117,7 +89,7 @@ def test_real_svs_regional_pyramid_and_rgb_semantics(tmp_path, monkeypatch):
     monkeypatch.setattr(PILImage, "open", no_eager_decode)
     monkeypatch.setattr(tifffile.TiffPage, "asarray", no_eager_decode)
     with open_image(path) as image, ViewSession(image, max_read_pixels=10_000) as session:
-        assert isinstance(image, AperioSVSReader)
+        assert image.input_format == "svs"
         assert image.image_type == "rgb" and image.channel_names == ("RGB",)
         assert image.dtype == np.dtype("uint8")
         assert image.pixel_size.x == pytest.approx(0.5)
@@ -146,7 +118,6 @@ def test_real_svs_regional_pyramid_and_rgb_semantics(tmp_path, monkeypatch):
 
 
 def test_svs_snapshot_and_tiff_series_navigation(tmp_path):
-    pytest.importorskip("omeify")
     path = tmp_path / "pyramid.svs"
     synthetic_svs(path)
     document = ImageDocument(path)
@@ -155,7 +126,7 @@ def test_svs_snapshot_and_tiff_series_navigation(tmp_path):
     try:
         assert document.first_index == 0 and document.count >= 1
         assert initial.image.image_type == "rgb"
-        assert initial.image.series_names[0] is None
+        assert initial.dataset.series_names == ("Baseline", "Thumbnail")
         assert document.count == 2  # Baseline slide and associated thumbnail.
         thumbnail = document.load(1)
         try:
@@ -165,6 +136,7 @@ def test_svs_snapshot_and_tiff_series_navigation(tmp_path):
             thumbnail.release()
     finally:
         initial.release()
+        document.close()
     assert initial.image is None
 
     result = CliRunner().invoke(main, [str(path), "--snapshot", "--mode", "blocks",
@@ -185,11 +157,12 @@ def test_svs_rejects_non_tiff_options(tmp_path, options):
             pass
 
 
-def test_non_aperio_tiff_renamed_svs_fails_instead_of_falling_back(tmp_path):
-    pytest.importorskip("omeify")
+def test_non_aperio_tiff_renamed_svs_requires_genuine_aperio_when_forced(tmp_path):
     path = tmp_path / "not-really-aperio.svs"
     tifffile.imwrite(path, np.zeros((32, 32, 3), np.uint8), photometric="rgb",
                      metadata=None)
+    with open_image(path) as image:
+        assert image.input_format == "tiff"
     with pytest.raises(ValueError, match="Aperio SVS source"):
-        with open_image(path):
+        with open_image(path, input_format="svs"):
             pass

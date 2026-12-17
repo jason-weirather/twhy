@@ -15,29 +15,19 @@ if TYPE_CHECKING:
     from omeify import Image, ImageDataset
 
 
-def dataset_options(path, kind, *, series=0, group="", s3_endpoint_url=None,
-                    s3_anonymous=False) -> dict:
-    input_types = {"tiff": "ome_tiff", "zarr": "ome_zarr", "czi": "czi"}
-    if kind not in input_types:
-        raise ValueError(f"Unsupported microscopy dataset kind: {kind}")
-    options = {"input_type": input_types[kind], "series": series}
+def dataset_options(path, kind, *, input_format="auto", series=0, group="",
+                    s3_endpoint_url=None, s3_anonymous=False) -> dict:
+    """Keep auto for TIFF so Omeify can resolve the vendor profile from metadata."""
+    if kind == "zarr":
+        input_format = "ome_zarr"
+    elif input_format == "auto" and kind != "tiff":
+        input_format = kind
+    options = {"input_format": input_format, "series": series}
     if kind == "zarr":
         options["group"] = group
         options["storage_options"] = (s3_options(s3_endpoint_url, anonymous=s3_anonymous)
                                       if remote_scheme(path) == "s3" else None)
     return options
-
-
-def open_ome_dataset(path, kind, **options) -> ImageDataset:
-    """Construct the real dataset, with an actionable error for an incompatible install."""
-    import omeify
-    open_dataset = getattr(omeify, "open_dataset", None)
-    if open_dataset is None:
-        raise RuntimeError(
-            "Z/T navigation requires Omeify's ImageDataset API. "
-            "Install omeify>=0.25.0 in this Python environment."
-        )
-    return open_dataset(path, **dataset_options(path, kind, **options))
 
 
 def initial_plane(dataset: ImageDataset, *, z_index=None, t_index=None) -> Image:
@@ -61,7 +51,8 @@ class DatasetHandle:
     """
 
     def __init__(self, path, kind, **options):
-        self.dataset = open_ome_dataset(path, kind, **options).open()
+        from omeify import open_dataset
+        self.dataset = open_dataset(path, **dataset_options(path, kind, **options)).open()
         self.index = options.get("series", 0)
         self._lock = RLock()
         self._references = 1
@@ -80,24 +71,3 @@ class DatasetHandle:
             self._references -= 1
             if not self._references:
                 self.dataset.close()
-
-
-def series_count(path, kind, **options) -> int:
-    """Use public Omeify inspection once, never parse source metadata in twhy.
-
-    ImageDataset currently lacks series_names. This metadata-only discovery is
-    separate from the persistent pixel session and is NOT repeated on Z/T steps.
-    When Omeify exposes collection descriptors directly it can replace this call.
-    """
-    if kind == "zarr":
-        from omeify import ZarrInspector
-        kwargs = dataset_options(path, kind, **options)
-        kwargs.pop("input_type")
-        return len(ZarrInspector(path, detail=0, **kwargs).report["series"])
-    if kind == "czi":
-        from omeify import CziInspector
-        # Scene ordinals follow Omeify's sorted native scene IDs, not the IDs
-        # themselves. Inspection enumerates all scenes without decoding pixels.
-        return len(CziInspector(path, detail=0).report["series"])
-    from omeify import TiffInspector
-    return TiffInspector(path, detail=0).report["file"]["series_count"]

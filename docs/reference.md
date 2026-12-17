@@ -3,7 +3,7 @@
 A whole slide pathology image viewer in text; because sometimes the answer to “why is this in the terminal?” is “yes.”
 
 `twhy` is a library-first image-to-text renderer and a full-screen viewer for
-OME-TIFF, Aperio SVS, CZI, OME-Zarr, ordinary raster images, and PDF pages. Local
+[microscopy slides and stacks](#local-and-remote-inputs), ordinary raster images, and PDF pages. Local
 files and bounded HTTP(S)/S3 resources use the same interface; OME-Zarr reads
 only the requested metadata and encoded chunks.
 The CLI defaults to **auto**: two-color Unicode half-blocks when the terminal
@@ -19,9 +19,8 @@ checks, not pixel measurements from the rendered text.
 ## Install
 
 Python **3.12+** and NumPy **2.1+**. The **PyPI distribution**, terminal command, and Python import
-are all named **`twhy`**. CZI and Z/T navigation require **`omeify>=0.25.0`**, which supplies the
-public ImageDataset API and core CZI reader. Package installation resolves
-Omeify automatically once that version is published.
+are all named **`twhy`**. twhy 0.5.0 installs `omeify>=0.31.1,<0.32`
+for all microscopy formats, including CZI and iSyntax.
 [Z/T installation and validation](z_t_support.md).
 
 ```bash
@@ -42,9 +41,8 @@ pipx install twhy
 uv tool install twhy
 ```
 
-The Python 3.12 / NumPy 2.1 baseline aligns with Omeify 0.25 and its CZI/codec
-stack. Keep older environments on the previous twhy 0.3.0 release with a
-compatible Omeify version. Prefer a fresh environment for 0.4, and verify shared
+Keep older environments on twhy 0.3.0 with a compatible Omeify version.
+Prefer a fresh environment for 0.5, and verify shared
 environments with `python -m pip check` after installing.
 
 From this source checkout:
@@ -73,11 +71,23 @@ by Omeify's normal Zarr/fsspec dependencies. S3 access remains an **optional**
 s3fs dependency and uses the standard AWS credential chain; access keys never
 belong in image URLs. No graphics server or GPU is needed.
 
-## OME-Zarr, CZI, remote images, SVS, and PDF pages
+## Local and remote inputs
+
+Start with `twhy PATH`. With the default `--input-format auto`, Omeify identifies
+the microscopy format and resolves RGB or separate intensity channels. Use
+`--input-format` to specify a known format when detection is ambiguous. For
+example, `--input-format qptiff` works for both RGB and fluorescence QPTIFFs.
+Use `--channel` for individual intensity channels.
 
 ```bash
 twhy slide.svs                            # Aperio whole-slide RGB, stored pyramid
 twhy slide.SVS --snapshot --ansi -o slide.ansi
+twhy slide.isyntax --snapshot --ansi -o slide.ansi
+twhy slide.scn                            # Leica brightfield
+twhy stack.ndpi --z-index 1               # second stored focus plane
+twhy panel.ndpis --channel 0 --channel 2  # local index with at least 3 members
+twhy panel.qptiff --channel 0 --channel 1 # two fluorescence channels
+twhy panel.tif --input-format indica      # HALO mIF TIFF
 twhy slide.czi                            # ZEISS scene, no conversion
 twhy experiment.czi --series 1 --z-index 2 --t-index 0
 
@@ -101,7 +111,7 @@ twhy experiment.ome.tif --autoplay         # opt in to automatic T slideshow
 twhy illustration.webp --snapshot --ansi -o preview.ansi
 ```
 
-### Local and remote inputs
+### Remote files and Zarr stores
 
 ```bash
 # Native OME-Zarr directory (NGFF 0.4, 0.5 or 0.6), regional reads:
@@ -129,12 +139,11 @@ twhy 'https://images.example.org/datasets/123' --input-format zarr
 twhy /data/experiment.zarr --group A/1/0 --z-index 2 --t-index 0
 ```
 
-**Remote single files:** by default, only the first **128 MiB** is permitted.
-`--max-remote-mib 512` explicitly raises the limit, including for remote PDF,
-OME-TIFF, SVS, and CZI files. The file is staged in a temporary directory, **once
-for an interactive session**, and removed on exit after all PDF workers have
-stopped. Downloads have a finite timeout; a remote TIFF/SVS/CZI is not a streaming
-whole-slide reader, even if its local form supports pyramidal region access.
+**Remote single files.** twhy downloads the complete image or PDF once per
+session. Files larger than **128 MiB** are rejected by default. Increase the
+limit with `--max-remote-mib 512` for files up to 512 MiB. The temporary file
+is removed on exit after all PDF workers have stopped. For large whole-slide
+images, prefer a local copy. NDPIS manifests are local only.
 Local files are not restricted by this byte limit. Remote Zarr bypasses the
 whole-file limit but still consumes per-chunk requests and storage-provider
 charges; existing render and overview budgets still apply. The download cap is
@@ -149,28 +158,38 @@ store roots must not contain query strings and should expose consistent objects;
 remote stores are read-only. HTTP(S) servers require ordinary GET access to
 metadata/chunk paths (and byte-range support for sharded input).
 
-Local/remote Zarr keeps TIFF-style **zero-based series, Z and T navigation**.
-`--group` chooses an image subtree. CLI and interactive opening choose middle Z (`size // 2`) and T=0
+### Microscopy selection and coordinates
+
+Microscopy series, Z and T indices are zero-based. `--group` selects an
+OME-Zarr image subtree. The CLI chooses middle Z (`size // 2`) and T=0
 for unspecified axes that exist. Explicit invalid indices, including an
 index for an absent axis, fail. The fixed-image Python `open_image()` helper keeps
 strict explicit-selection behavior unless `first_plane=True` is requested.
 Categorical label visualization remains unsupported. Pyramid levels with known
 nonzero pixel-edge offsets are used with their declared scale and translation.
-This includes shifted CZI and Zarr overviews. The camera and GeoJSON coordinates
+This includes shifted CZI, iSyntax and Zarr overviews. The camera and GeoJSON coordinates
 remain relative to the base image; zooming does not stretch a cropped overview
 to fill the base extent. Preview cells outside a selected level's stored coverage
 remain missing, and a view wholly outside that coverage uses a finer level.
 
-These inputs share the existing wheel/keyboard zoom, pan, contrast, rendering
-modes, sidebar, and snapshot workflow. `auto` still chooses color half-blocks on
-capable terminals and simple text otherwise. There is no second viewer.
+### Supported file types
 
-| Input | Behavior in this pass |
+All formats share the same zoom, pan, rendering modes and snapshots.
+`--mode auto` chooses color half-blocks on capable terminals and simple text otherwise.
+
+| Input and optional `--input-format` | What you can view |
 |---|---|
-| OME-TIFF | Persistent Omeify dataset, immutable Z/T plane Images and series navigation; remote files download under the explicit cap. |
-| OME-Zarr | Omeify 0.4/0.5/0.6 datasets: local/HTTP(S)/S3, regional chunks, channels, series and Z/T; declared XY scales and offsets are preserved. |
-| Aperio SVS (`.svs`, case-insensitive) | Omeify AperioSVSReader, native RGB and supplied pyramid, regional decoding; optional bounded runtime overview cache. |
-| ZEISS CZI | Omeify CZIReader / dataset, regional scalar or packed RGB reads, mosaics, native pyramids, scene and Z/T navigation. Remote files use the bounded whole-file staging path. |
+| TIFF / BigTIFF (`tiff`) | Grayscale (YX), explicitly declared channel stacks (CYX) and RGB. Anonymous pages are separate series. |
+| OME-TIFF (`ome_tiff`) | Grayscale, multichannel or RGB images, stored pyramids, series, Z and T. |
+| OME-Zarr (`ome_zarr`) | NGFF 0.4/0.5/0.6 on local disk, HTTP(S) or S3. Regional chunk reads, channels, series, Z and T. |
+| Aperio SVS (`svs`) | RGB slide with stored reduced levels and readable associated series. |
+| Akoya QPTIFF (`qptiff`) | RGB or planar channels, including Fusion. |
+| Indica Labs / HALO mIF TIFF (`indica`) | Planar intensity channels. |
+| Hamamatsu NDPI (`ndpi`) | RGB or one intensity channel. Focus stacks expose a Z axis. |
+| Hamamatsu NDPIS (`ndpis`) | Local image set with ordered intensity channels and matching focus planes. |
+| Leica SCN (`scn`) | Brightfield RGB. |
+| Philips iSyntax (`isyntax`) | One RGB whole-slide image, compression 16 or 19. Label and macro photographs are excluded. |
+| ZEISS CZI (`czi`) | Regular self-contained intensity or packed RGB scenes, including mosaics, stored pyramids, Z and T. |
 | PNG, JPEG/JPG, WebP, BMP, TGA | Decode once; retain the base raster and an in-memory pyramid. |
 | Animated GIF | Loop using GIF delays by default; zero-based frame navigation and a bounded display-pyramid cache. |
 | APNG, animated WebP | View a selected frame (`--frame N`); no interactive animation yet. |
@@ -178,30 +197,28 @@ capable terminals and simple text otherwise. There is no second viewer.
 | PPM, PGM, PBM | Ordinary portable raster formats through Pillow. |
 | PDF (standard install) | Navigate pages; quick RGB preview followed by sharper, RAM-only pyramids. |
 
-An SVS is one logical RGB channel, not three independent stain channels.
-Omeify reads Aperio `MPP` calibration when available and exposes stored reduced
-levels. The `--series` control can also visit associated series (for example a
-thumbnail) when the reader supports their pixel layout. GeoJSON coordinates
-remain relative to the selected series' own base pixel grid.
+**RGB and intensity.** Each RGB image is one logical channel. Omeify uses
+the file's metadata to identify supported TIFF layouts, including Aperio SVS
+stored with a `.tif` extension. `--series` selects a series where available.
+GeoJSON coordinates use the selected series' own base pixel grid.
 
-OME-Zarr is recognized as a local store directory (containing NGFF/Zarr root
-metadata, or named `.zarr`) or by the `.zarr` suffix of a remote URL. For other
-remote Zarr store names, specify `--input-format zarr`. Ordinary remote files
-are classified from their downloaded signature, not their suffix.
-The file signature first distinguishes CZI (`ZISRAWFILE`), TIFF, PDF, and
-raster data. CZI is recognized even without a `.czi` suffix; a non-CZI renamed
-`.czi` retains its actual format. Unsupported CZI layouts fail through Omeify;
-no decoder fallback or intermediate conversion is attempted. Within TIFF,
-the `.svs` suffix selects Omeify's Aperio reader, which validates the actual SVS
-format; other TIFFs continue through Omeify's OME-TIFF reader. Renaming an OME-TIFF
-to `.svs` does not make it valid SVS, and an SVS renamed `.tif` is not automatically
-detected. Unsupported formats fail explicitly. **Other non-OME TIFF, SVG,
-EPS/PostScript, HEIC/AVIF, JPEG 2000, and raw
-camera formats are deferred.** In particular, an OME-TIFF error never falls
-through to Pillow, and no EPS plugin may invoke an external converter.
+**Hamamatsu panels.** Open the local `.ndpis` manifest. Each entry must point
+to a distinct local `.ndpi` file via a relative path beneath the manifest
+directory. Numeric entry order defines channel order. Omeify checks geometry
+and focus compatibility without registering or resampling the members.
+If the manifest is missing, open individual `.ndpi` files. twhy never infers
+channel membership from adjacent filenames.
 
-Ordinary RGB, palette, CMYK, bilevel, and 8-bit grayscale images become one RGB
-logical channel. EXIF orientation is applied before constructing the pyramid.
+**OME-Zarr.** twhy recognizes a local store directory by root metadata or a
+`.zarr` name and remote URLs by the `.zarr` suffix. For other remote store
+names, use `--input-format ome_zarr` or its shorthand `--input-format zarr`.
+
+Use `auto` for ordinary raster images and PDFs. Unsupported microscopy layouts
+fail explicitly without a Pillow fallback. SVG, EPS/PostScript, HEIC/AVIF,
+JPEG 2000 and raw camera formats are unsupported.
+
+For files decoded by Pillow, RGB, palette, CMYK, bilevel and 8-bit grayscale
+images become one RGB logical channel. EXIF orientation is applied before constructing the pyramid.
 Alpha and palette/color-key transparency are composited onto white, or black
 with `--background black`, before downsampling. The terminal's letterbox remains
 black; this option changes the image matte, not the terminal theme. Basic CMYK
@@ -222,9 +239,9 @@ invalid numbers stay in the editor. The navigation bar also has clickable
 previous, next and go-to controls, and shows the current page and document count.
 The mouse wheel over the image remains zoom, not page turning.
 
-The same controls switch **OME-TIFF, OME-Zarr and SVS series, or CZI scenes**,
+The same controls switch **microscopy series or CZI scenes**,
 if provided by the reader. CZI uses the zero-based ordinal of sorted native scene
-IDs, exactly as `omeify convert/crop --type czi`. Scene coordinates and GeoJSON
+IDs, as in `omeify convert` and `omeify crop`. Scene coordinates and GeoJSON
 are relative to the selected scene's own base raster, not microscope stage positions.
 PDF page numbers are **one-based**; microscopy series indices remain
 **zero-based**, matching `--page` and `--series`.
@@ -374,7 +391,7 @@ text layer/PDFium; this is not paragraph reconstruction or table extraction.
 Invisible/OCR text layers can differ from what the page appears to show. This
 feature is not a redaction or visibility-verification tool.
 
-For PNG/JPEG/WebP/OME-TIFF and borrowed-image `Viewer(session)`, text means the
+For raster and microscopy images and borrowed-image `Viewer(session)`, text means the
 **literal rendered terminal characters**, with exact rectangular whitespace.
 No OCR runs on images or scanned PDF pages. If a PDF rectangle has no embedded
 text, copying reports that fact and leaves both the clipboard and output file
@@ -485,7 +502,7 @@ geographic longitude/latitude. Import against the **same image and orientation**
 PDF geometry uses the **frozen displayed raster's pixel grid**, not PDF points or
 a cross-DPI coordinate system; export a matching raster or explicitly transform
 the coordinates before importing elsewhere. The viewer does not assemble areas
-from different PDF pages, OME series or Z/T planes into one collection. Record
+from different PDF pages, microscopy series or Z/T planes into one collection. Record
 the displayed Z/T indices separately and select the same plane in the application
 consuming the anonymous GeoJSON.
 
@@ -627,12 +644,12 @@ still be split by tmux; twhy does not implement a shell or manage tmux sessions.
 | `d`; click Z / T / Series | Choose the dimension navigated by brackets/PageUp/PageDown |
 | PageDown / `]`; PageUp / `[` | Next / previous item on the active dimension |
 | `p`, number, Enter | Jump to active Z/T/series/GIF frame (0-based); PDF pages stay 1-based |
-| `P`; click play/pause | Loop GIF frames or OME time points, without skipping slow frames |
-| `R`; click rate | Override GIF delays or choose an OME T slideshow rate (0.1..30 fps) |
+| `P`; click play/pause | Loop GIF frames or microscopy time points, without skipping slow frames |
+| `R`; click rate | Override GIF delays or choose a time-series slideshow rate (0.1..30 fps) |
 | `s`; selection toolbar | Select/copy a rectangle; see the selection controls above. |
 | `c`; Tab | Toggle the sidebar; move focus between image and channels |
 | `,` / `.`; sidebar wheel | Focus the previous / next channel; scroll through the full list |
-| PageUp / PageDown with sidebar focus | Move one visible page through the channel list, not PDF pages/OME series |
+| PageUp / PageDown with sidebar focus | Move one visible page through the channel list |
 | Home / End with sidebar focus | Focus the first / last channel |
 | Enter with sidebar focus | Solo the focused channel, including channels above index 8 |
 | `m` / `M`; `f` | Cycle artwork (color or mono) / strict ASCII ramps; toggle full-terminal view |
@@ -732,7 +749,7 @@ gamma must be finite and positive. Invalid numeric edits stay in the editor rath
 than crashing the viewer or silently accepting a different value.
 
 Unsigned RGB starts with its dtype's full intensity range and a shared window for
-all three RGB samples, preserving their relative balance. Scalar OME-TIFF, OME-Zarr and CZI
+all three RGB samples, preserving their relative balance. Scalar microscopy
 channels try a bounded source-informed estimate before the first image;
 other scalar inputs use the first finite preview. Either way, initial limits stay
 fixed as the camera moves. These are display estimates, not stain normalization
@@ -780,12 +797,12 @@ Controls remain frozen while selecting; subsequent ANSI and PNG clips use the
 chosen displayed colors, including when cycling selection preview styles.
 
 Colors are session-local, not written into the input or a settings file. Opening
-a different TIFF/Zarr series or CZI scene resets its colors and contrast to that series' defaults;
+a different microscopy series or CZI scene resets its colors and contrast to that series' defaults;
 there is no cross-series marker-name matching or persistent palette in this pass.
 
 ### Stack-wide estimates and text histograms
 
-Interactive OME-TIFF/Zarr/CZI scalar images, including ordinary 2D mIF, try a
+Interactive scalar microscopy images, including ordinary 2D mIF, try a
 small, base-pixel-guided estimate **before the first frame** for each initially
 selected channel. The cooperative overall 1.25-second budget permits at most
 24 base draws, 12 pilot reads, and 24,576 returned samples in each phase per
@@ -901,8 +918,9 @@ Plain snapshots contain no escape sequences. `--color` and half-block snapshots
 require explicit `--ansi`. Existing output files are replaced by default; use
 `--no-overwrite` to refuse replacement before reading pixels. File output is
 published only after the entire text frame is ready. The input image cannot be
-used as an output, including through a symlink or hard link. No snapshot is written
-implicitly when the viewer exits.
+used as an output, including through a symlink or hard link. Both snapshots
+and clip exports protect the manifest, each referenced NDPI file and the
+contents of a local Zarr store. Exiting the viewer never writes a snapshot.
 
 ### Render an array without opening a file or terminal
 
@@ -977,7 +995,31 @@ flagged by `plan.level.approximate`, the live status, and snapshot stderr. That
 fallback is for browsing, not exact registration or a physical-calibration estimate. Physical pixel anisotropy participates in fit geometry;
 unknown calibration means square pixels, not an invented microns-per-pixel value.
 
-To change an individual sampled channel's style:
+### Use a cropped or resampled Omeify image
+
+Pass the working image directly to the session. This example uses a slide
+at least 4096 pixels wide and tall and previews the central part of that square.
+
+```python
+import omeify
+from twhy import ViewSession
+
+with (
+    omeify.open_image("slide.ndpi") as slide,
+    slide.crop(1024, 3072, 1024, 3072) as region,
+    region.resample(scale=0.5) as preview,
+    ViewSession(preview) as session,
+):
+    print(session.info.shape)  # (1024, 1024)
+```
+
+For a crop, resample or `slide.at_level(1)`, the session uses that image's
+local raster for viewports, contrast, GeoJSON and read budgets. Use the
+view's `transform` to map coordinates back to the original slide. Omeify may
+decode more underlying pixels to produce a resampled region. Opening the
+full native image keeps the entire stored pyramid available for zooming.
+
+### Change a sampled channel's style
 
 ```python
 from twhy import ChannelStyle, IntensityWindow
@@ -1201,22 +1243,18 @@ allocations. A poorly tiled source can still be slow.
 
 ## Current scope
 
-The CLI supports the OME-Zarr and ordinary image/PDF formats listed above, plus **Aperio
-SVS** (RGB `.svs` files through Omeify's Aperio reader) and tiled or
-striped **OME-TIFF**, including stored SubIFD pyramids, grayscale, RGB, and planar
-multi-marker images, and **CZI** through Omeify. CZI support follows Omeify's
-regular self-contained intensity/RGB scene contract. Packed uint16 RGB can be
-viewed with its native unsigned range; viewing does not require the uint8-only
-OME output writer. Unknown XY calibration uses square-pixel display geometry,
-not an invented physical scale. Large CZI subblocks may require substantial
+See [Local and remote inputs](#local-and-remote-inputs) for supported layouts.
+twhy displays packed uint16 RGB at its native unsigned range. Images with
+unknown XY calibration use square pixels for display. Large CZI subblocks may require substantial
 decode memory even for a small region. Python sessions accept an open Omeify intensity or RGB Image,
-including array and procedural backends. PDF pages and TIFF series can be navigated
+including array and procedural backends. PDF pages and microscopy series can be navigated
 in-app; `--page` and `--series` choose the initial selection. OME-TIFF, OME-Zarr and
-CZI support Z-only, T-only and combined Z/T navigation; `--z-index` and
-`--t-index` choose the initial plane. Raster `--frame` selection remains startup-only for APNG/WebP; animated GIFs can
-be played and stepped in the existing document navigator.
+CZI support Z-only, T-only and combined Z/T navigation. NDPI and NDPIS focus stacks
+support Z navigation. `--z-index` and `--t-index` choose the initial plane.
+Raster `--frame` selection remains startup-only for APNG/WebP. Animated GIFs
+can be played and stepped in the existing document navigator.
 Coarse-volume XYZ previews, acquisition-timestamp-synchronized playback, projections,
-multi-file TIFF, label-specific
+multi-file TIFF other than local NDPIS sets, label-specific
 categorical coloring, additional raw vendor formats, persistent annotation editing, segmentation overlays, saved view settings and ICC-managed color are not implemented. Explicit categorical LabelImages are rejected rather than assigning continuous
 brightness to arbitrary object IDs. OME-TIFF alone does not declare label semantics;
 CLI users must not interpret numeric label brightness as expression. The reader fails clearly

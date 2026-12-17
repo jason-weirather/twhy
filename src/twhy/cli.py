@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import click
+from omeify import INPUT_SELECTIONS
 from prompt_toolkit.output import ColorDepth
 
 from . import __version__
@@ -22,7 +23,7 @@ from .runtime_overview import DEFAULT_OVERVIEW_CACHE_MIB, DEFAULT_OVERVIEW_MAX_S
 from .startup_overview import (DEFAULT_STARTUP_OVERVIEW_SECONDS, prepare_fast_overview,
                                startup_fit)
 from .viewport import Viewport
-from .source_input import DEFAULT_MAX_REMOTE_MIB, resolve_input
+from .source_input import DEFAULT_MAX_REMOTE_MIB, protect_inputs, resolve_input
 
 
 def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
@@ -48,14 +49,14 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
 @click.argument("input_path", type=str)
 @click.version_option(__version__)
 @click.option("--series", type=click.IntRange(min=0), default=0,
-              help="Zero-based OME-TIFF/SVS/OME-Zarr series or CZI scene ordinal.")
+              help="Zero-based microscopy series or scene ordinal.")
 @click.option("--group", default="", help="OME-Zarr group under the store root (plate/well/etc.).")
 @click.option("--z-index", type=click.IntRange(min=0),
-              help="Initial OME-TIFF/Zarr/CZI Z plane, zero-based; default middle section.")
+              help="Initial microscopy Z plane, zero-based; default middle section.")
 @click.option("--t-index", type=click.IntRange(min=0),
-              help="Initial OME-TIFF/Zarr/CZI time point, zero-based; default first point.")
-@click.option("--input-format", type=click.Choice(["auto", "zarr"]), default="auto",
-              help="Use zarr for URL store roots without a .zarr suffix.")
+              help="Initial microscopy time point, zero-based; default first point.")
+@click.option("--input-format", type=click.Choice([*INPUT_SELECTIONS, "zarr"]), default="auto",
+              help="Override auto detection. Use ome_zarr (or zarr) for suffixless store URLs.")
 @click.option("--max-remote-mib", type=click.FloatRange(min=0, min_open=True),
               default=DEFAULT_MAX_REMOTE_MIB,
               help="Maximum whole-file HTTP(S)/S3 download in MiB; Zarr stays regional.")
@@ -66,7 +67,7 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
 @click.option("--frame", "frame_index", type=click.IntRange(min=0),
               help="Zero-based raster frame; animated GIFs can play from this frame.")
 @click.option("--autoplay/--no-autoplay", default=None,
-              help="Interactive: animated GIFs loop by default; microscopy time series start paused.")
+              help="Animated GIFs loop by default. Microscopy time series start paused.")
 @click.option("--play-fps", type=click.FloatRange(min=0.1, max=30),
               help="Slideshow rate in FPS; GIF defaults to its recorded frame delays.")
 @click.option("--pdf-max-dpi", type=click.FloatRange(min=0, min_open=True),
@@ -115,7 +116,7 @@ def _write_text(path: Path, text: str, *, overwrite: bool) -> None:
               help="Attempt a quick whole-slide cache before first view/snapshot (default: 2s); "
                    "0 skips startup scanning. Native reads can exceed a deadline.")
 @click.option("--stack-contrast/--no-stack-contrast", default=True,
-              help="Interactive OME intensity images: set initial display contrast and prepare "
+              help="Set initial contrast on microscopy intensity images and prepare "
                     "the focused histogram when idle; never rewindow without asking. "
                     "Snapshots unchanged.")
 @click.option("--snapshot", is_flag=True, help="Render one text frame without starting the viewer.")
@@ -152,13 +153,14 @@ def main(
     upper: float | None, mode: str, color: bool | None, invert: bool | None,
     cell_aspect: float, region: tuple[float, ...] | None, cache_mib: float,
     max_read_pixels: int, overview_cache_mib: float, overview_max_source_pixels: int,
-    startup_overview_seconds: float, stack_contrast: bool, snapshot: bool, columns: int, rows: int, ansi: bool,
+    startup_overview_seconds: float, stack_contrast: bool, snapshot: bool,
+    columns: int, rows: int, ansi: bool,
     output_path: Path | None, no_overwrite: bool,
     output_text_clip: Path | None, output_ansi_clip: Path | None,
     output_png_clip: Path | None, output_geojson_clip: Path | None,
     clipboard: str | None, clip_source: str | None,
 ) -> None:
-    """Explore OME-TIFF, Aperio SVS, CZI, OME-Zarr, images or PDFs as terminal text.
+    """Explore microscopy slides, stacks, raster images or PDFs as terminal text.
 
     Wheel/+/- zoom, arrows or mouse drag pan, c toggles the channel panel.
     d chooses the available Z/T/Series navigation axis; [/] step and p jumps.
@@ -207,11 +209,8 @@ def main(
                            s3_endpoint_url=s3_endpoint_url, s3_anonymous=s3_anonymous,
                            input_format=input_format) as source:
             if output_path is not None:
-                if isinstance(source.path, Path) and source.path.is_file() and (
-                    output_path.resolve() == source.path.resolve() or
-                    (output_path.exists() and os.path.samefile(source.path, output_path))
-                ):
-                    raise ValueError("The snapshot destination must not be the input image")
+                if isinstance(source.path, Path):
+                    protect_inputs(output_path, (source.path,))
                 if no_overwrite and output_path.exists():
                     raise FileExistsError(f"Snapshot destination already exists: {output_path}")
                 if not output_path.parent.is_dir():
@@ -235,7 +234,7 @@ def main(
             window = None if lower is None else IntensityWindow(lower, upper)
             viewport = None if region is None else Viewport(*region)
             path = source.path
-            kind = image_kind(path, input_format="zarr" if source.is_zarr else "auto")
+            kind = image_kind(path, input_format=input_format)
             name = source.label
             if kind in MICROSCOPY_KINDS:
                 name += f" | series {series}"
@@ -252,7 +251,7 @@ def main(
                 asyncio.run(view_file(
                     path, series=series, page=page, frame=frame_index,
                     group=group, z_index=z_index, t_index=t_index,
-                    input_format="zarr" if source.is_zarr else "auto",
+                    input_format=input_format,
                     s3_endpoint_url=s3_endpoint_url, s3_anonymous=s3_anonymous,
                     source_name=source.label,
                     pdf_max_dpi=pdf_max_dpi, pdf_cache_pages=pdf_cache_pages, background=matte,
@@ -278,15 +277,17 @@ def main(
                            pdf_dpi=dpi if kind == "pdf" else None, background=matte,
                            group=group, z_index=z_index, t_index=t_index,
                            s3_endpoint_url=s3_endpoint_url, s3_anonymous=s3_anonymous,
-                           input_format="zarr" if source.is_zarr else "auto",
+                           input_format=input_format,
                            first_plane=True) as image,
                 ViewSession(image, name=name, cache_mib=cache_mib,
                             max_read_pixels=max_read_pixels, overview_cache_mib=overview_cache_mib,
                             overview_max_source_pixels=overview_max_source_pixels) as session,
             ):
+                if output_path is not None:
+                    protect_inputs(output_path, image.backing_paths)
                 selection = image.plane_selection
                 if selection is not None and (z_index is not None or t_index is not None):
-                    label = "CZI" if kind == "czi" else "OME"
+                    label = (image.input_format or kind).replace("_", "-").upper()
                     click.echo(f"{label} plane: series {series}, Z={selection.z}, "
                                f"T={selection.t} (zero-based; None means absent).", err=True)
                 if kind == "pdf" and viewport is not None:

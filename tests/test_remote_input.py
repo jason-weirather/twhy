@@ -153,16 +153,18 @@ def test_zarr_reader_routes_group_series_and_s3_options(monkeypatch):
         def __exit__(self, *args):
             return False
 
-    monkeypatch.setattr(omeify, "OMEZarrReader", FakeZarr)
+    monkeypatch.setattr(omeify, "open_image", FakeZarr)
     with open_image("s3://localbucket/a.ome.zarr", series=2, group="A/1/0", z_index=1,
                     t_index=3, s3_endpoint_url="http://localhost:9000") as image:
         assert isinstance(image, FakeZarr)
     assert recorded == [("s3://localbucket/a.ome.zarr", {
-        "series": 2, "group": "A/1/0", "z": 1, "t": 3,
+        "input_format": "ome_zarr", "series": 2, "group": "A/1/0", "z": 1, "t": 3,
         "storage_options": {"client_kwargs": {"endpoint_url": "http://localhost:9000"}},
     })]
-    with open_image("https://example.org/stores/no-suffix", input_format="zarr") as image:
-        assert isinstance(image, FakeZarr)
+    for choice in ("ome_zarr", "zarr"):
+        with open_image("https://example.org/stores/no-suffix", input_format=choice) as image:
+            assert isinstance(image, FakeZarr)
+        assert recorded[-1][1]["input_format"] == "ome_zarr"
 
 
 def test_shifted_levels_preserve_declared_pixel_edge_alignment():
@@ -192,44 +194,55 @@ def test_shifted_levels_preserve_declared_pixel_edge_alignment():
             assert sampled.values[0, 0, 0] == pytest.approx(49.5)
 
 
-def test_zarr_collection_navigation_for_url_root(monkeypatch):
-    # Transport/dispatch unit test, not a Zarr codec substitute. Real Zarr/HTTP
-    # round trips are tested independently in test_zt_zarr.py.
+def test_zarr_collection_navigation_for_url_root(tmp_path, monkeypatch):
     import omeify
-    seen, inspected, datasets = [], [], []
+    import zarr
+    from zt_zarr_fixture import write_zarr_stack
 
-    def open_dataset(location, **kwargs):
+    path = tmp_path / "collection.ome.zarr"
+    root = zarr.open_group(path, mode="w", zarr_format=3)
+    group = root.create_group("A/1", attributes={
+        "ome": {"version": "0.5", "bioformats2raw.layout": 3},
+    })
+    group.create_group("OME", attributes={
+        "ome": {"version": "0.5", "series": ["0", "1", "2"]},
+    })
+    root.store.close()
+    for index in range(3):
+        values, _ = write_zarr_stack(path / "A" / "1" / str(index))
+
+    seen, datasets = [], []
+    open_dataset = omeify.open_dataset
+
+    def record_dataset(location, **kwargs):
         seen.append((location, kwargs))
-        dataset = omeify.ImageDataset.from_array(
-            np.zeros((4, 1, 3, 8, 8), np.uint16), axes="TCZYX")
+        dataset = open_dataset(location, **kwargs)
         datasets.append(dataset)
         return dataset
 
-    class Inspector:
-        def __init__(self, location, **kwargs):
-            inspected.append((location, kwargs))
-            self.report = {"series": [{"name": name} for name in
-                                      ("Stroma", "Tonsil", "Melanoma")]}
-
-    monkeypatch.setattr(omeify, "open_dataset", open_dataset)
-    monkeypatch.setattr(omeify, "ZarrInspector", Inspector)
-    url = "https://example.org/collection.ome.zarr"
-    document = ImageDocument(url, series=1, group="A/1", z_index=2, t_index=3)
-    assert document.kind == "zarr" and document.label == "series"
-    initial = document.initialize()
-    try:
-        assert document.count == 3 and initial.position == (1, 2, 3)
-        second = document.load(2)
-        assert second.position == (2, 1, 0)  # new series starts at middle Z, T=0
-        second.release()
-        assert "collection.ome.zarr" in document.item_name(initial)
-        assert seen == [(url, {"input_type": "ome_zarr", "series": index,
-                               "group": "A/1", "storage_options": None}) for index in (1, 2)]
-        assert len(inspected) == 1
-        assert datasets[0].is_open and not datasets[1].is_open
-    finally:
-        initial.release()
-        document.close()
+    monkeypatch.setattr(omeify, "open_dataset", record_dataset)
+    monkeypatch.setattr(omeify, "ZarrInspector", None)  # Use the existing dataset.
+    with serve(tmp_path) as base:
+        url = base + "/collection.ome.zarr"
+        document = ImageDocument(url, series=1, group="A/1", z_index=4, t_index=2)
+        assert document.kind == "zarr" and document.label == "series"
+        initial = document.initialize()
+        try:
+            assert document.count == 3 and initial.position == (1, 4, 2)
+            np.testing.assert_array_equal(initial.image.asarray(), values[2, :, 4])
+            second = document.load(2)
+            try:
+                assert second.position == (2, 2, 0)  # New series starts at middle Z, T=0.
+                np.testing.assert_array_equal(second.image.asarray(), values[0, :, 2])
+            finally:
+                second.release()
+            assert "collection.ome.zarr" in document.item_name(initial)
+            assert seen == [(url, {"input_format": "ome_zarr", "series": index,
+                                   "group": "A/1", "storage_options": None}) for index in (1, 2)]
+            assert datasets[0].is_open and not datasets[1].is_open
+        finally:
+            initial.release()
+            document.close()
     assert not any(dataset.is_open for dataset in datasets)
 
 
@@ -243,3 +256,50 @@ def test_http_tiff_regions_and_series(mif):
             np.testing.assert_array_equal(patch, arrays[0][1:2, 0:20, 0:16])
         result = CliRunner().invoke(main, [url, "--snapshot", "--rows", "8", "--columns", "20"])
         assert result.exit_code == 0, (result.output, result.exception)
+
+
+def test_http_explicit_format_survives_staging_in_all_frontends(rgb, monkeypatch):
+    """A forced Aperio profile must reject even a readable RGB OME-TIFF."""
+    path, _ = rgb
+
+    async def unexpected_viewer(*args, **kwargs):
+        pytest.fail("Format validation must happen before the terminal starts")
+
+    monkeypatch.setattr("twhy.viewer.file_viewer.Viewer.run", unexpected_viewer)
+    with serve(path.parent) as root:
+        url = root + "/" + path.name
+        with pytest.raises(ValueError, match="Aperio SVS source"):
+            with open_image(url, input_format="svs"):
+                pass
+        with pytest.raises(ValueError, match="Aperio SVS source"):
+            asyncio.run(view_file(url, input_format="svs"))
+        result = CliRunner().invoke(main, [url, "--input-format", "svs", "--snapshot"])
+        assert result.exit_code != 0 and "Aperio SVS source" in result.output
+
+
+@pytest.mark.parametrize(("name", "selector"), [("slide.NDPIS", "auto"), ("index", "ndpis")])
+def test_remote_manifest_needs_local_members(name, selector, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("A remote manifest cannot fetch local members")
+
+    monkeypatch.setattr("twhy.source_input._download", forbidden)
+    with pytest.raises(ValueError, match="local manifest"):
+        with open_image(f"https://example.org/{name}", input_format=selector):
+            pass
+
+
+def test_snapshot_cannot_overwrite_local_store_contents(tmp_path):
+    root = tmp_path / "sample.zarr"
+    root.mkdir()
+    metadata = root / "zarr.json"
+    metadata.write_text("{}")
+    result = CliRunner().invoke(main, [str(root), "--snapshot", "-o", str(metadata)])
+    assert result.exit_code != 0 and "input image" in result.output
+    assert metadata.read_text() == "{}"
+
+
+def test_extensionless_remote_manifest_is_not_a_single_image(tmp_path):
+    (tmp_path / "index").write_text("# panel\nNoImages = 1\nImage0=local.ndpi\n", encoding="utf-16")
+    with serve(tmp_path) as url, pytest.raises(ValueError, match="local manifest"):
+        with open_image(f"{url}/index"):
+            pass

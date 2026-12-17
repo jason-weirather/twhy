@@ -35,7 +35,7 @@ def test_shifted_czi_dataset_pyramid_guides_contrast_without_stage_origin(
     config = ContrastConfig(draws=8, tile_size=16, max_base_samples=2048,
                             survey_reads=1, survey_samples=4096,
                             survey_tile_size=64, bootstrap_replicates=0)
-    with open_dataset(path, input_type="czi") as dataset:
+    with open_dataset(path, input_format="czi") as dataset:
         assert all(level.axis(name).origin is None for level in dataset.levels
                    for name in "YX")
         job = ContrastEstimator(dataset, config=config)

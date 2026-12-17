@@ -21,12 +21,12 @@ prompt_toolkit.
 
 Snapshots call `image_input.open_image()` and pass its open Omeify Image to
 `ViewSession`. The interactive file entry point is `viewer.view_file()`. It uses
-`ImageDocument` for PDF/OME selection and `DocumentNavigation` for controls,
+`ImageDocument` for PDF and microscopy selection and `DocumentNavigation` for controls,
 source ownership, progressive PDF work and the page cache. Both paths still use
-the same `ViewSession` and renderer. OME-TIFF, OME-Zarr and CZI browsing use
-Omeify's persistent `open_dataset()` sessions and borrowed immutable plane Images;
-Aperio `.svs` TIFFs retain `AperioSVSReader`. All expose the public Omeify Image,
-regional reads and supplied levels. Ordinary files and completed PDF
+the same `ViewSession` and renderer. All [microscopy inputs](reference.md#local-and-remote-inputs)
+use Omeify's persistent `open_dataset()` sessions for navigation. Borrowed
+immutable plane Images expose regional reads and stored levels for RGB and
+intensity data alike. Ordinary files and completed PDF
 rasters are wrapped through Omeify's public array API.
 
 `view_info.py` derives display geometry from the public image descriptor.
@@ -42,7 +42,9 @@ Partial edge cells average covered finite pixels only; uncovered cells are NaN.
 Known pyramid scale factors and translations come from Omeify
 `ImageLevel.downsample_yx` and `offset_yx`. Level-local pixel edges map to base
 edges as `base = offset + scale * level`. The camera, selections and GeoJSON
-stay in base-image coordinates. An odd-sized base or shifted native level can
+stay in base-image coordinates. A borrowed Omeify crop, resample or stored-level
+view supplies its own local base grid. Display and contrast use this grid without
+applying the original pyramid transform a second time. An odd-sized base or shifted native level can
 truncate either end of a coarse pixel's support; the resampler clips that
 support at the intersection of the stored level and the base canvas. Unknown
 scale uses explicitly approximate extent-fit display mapping; unknown offset
@@ -121,7 +123,7 @@ a stale generation cannot replace the current request's result.
 64 MiB LRU of immutable display pyramids; only the source-loader executor
 decodes and prepares additional frames. `viewer/playback.py` owns an event-loop
 clock which advances only after the preceding complete frame has published.
-GIFs default to encoded delays and autoplay; OME time points default to a paused
+GIFs default to encoded delays and autoplay; microscopy time points default to a paused
 2 fps slideshow. Manual navigation overrides the clock. A slow frame is held,
 not skipped or falsely relabelled, and failures pause playback. No decoder is
 called by the clock, terminal paint callback, or UI key handler. Speculative
@@ -130,10 +132,10 @@ GIF preparation is limited to one next frame on the same source loader.
 ## Local/remote resource boundary
 
 `source_input.resolve_input()` owns the source lifetime. Local OME-Zarr directories
-and HTTP(S)/S3 Zarr store roots stay lazy through Omeify's `OMEZarrReader`;
-Zarr chunks are never predownloaded as one file. A non-Zarr HTTP(S)/S3 image,
-TIFF, SVS, CZI or PDF is streamed into a bounded temporary file (128 MiB by default)
-under its original extension for Aperio dispatch; URL query strings are never
+and HTTP(S)/S3 Zarr store roots stay lazy through Omeify.
+Single-file HTTP(S)/S3 inputs are staged in a bounded temporary file (128 MiB
+by default). NDPIS manifests require local paths to keep their members together.
+URL query strings are never
 used as filenames or display labels. The temporary file remains available
 until the entire interactive viewer and PDF worker tree has stopped, then
 is deleted. No cached credentials, on-disk image conversion, or downstream
@@ -163,13 +165,12 @@ histogram still uses base-resolution observations rather than overview values.
 
 ## Ordinary-file ingress
 
-`image_input.py` is deliberately a small, explicit front door, not a plugin
-registry. CZI, TIFF and PDF signatures select their paths; within TIFF, `.svs`
-(case-insensitive) selects Omeify's validated Aperio reader and other suffixes
-retain the OME reader. CZI uses Omeify's reader/dataset interfaces, not a parser in twhy.
-No fallback on decoder failure is attempted. The remaining path uses
-Pillow with a fixed raster-format allowlist. No decoder exception triggers a
-fallback, and formats such as EPS cannot invoke converter subprocesses. The
+`image_input.py` routes microscopy inputs through Omeify's public format
+discovery and image access APIs. `--input-format` constrains the format while
+Omeify resolves the image type. TIFF profiles, CZI scenes, iSyntax resolutions
+and NDPIS membership stay in Omeify. A microscopy decoder error propagates
+to the caller. PDFium handles PDF and Pillow handles a fixed raster allowlist
+that excludes formats such as EPS that could invoke converter subprocesses.
 Pillow and PDFium are both standard installation dependencies, but are
 lazy-imported only for the relevant formats. Even `twhy.open_image` remains
 importable without loading those decoders.
@@ -211,11 +212,11 @@ releases it. OME-TIFF's existing read/cache/lifetime policy is unchanged.
 
 ## Document navigation and progressive source lifetimes
 
-`--series` and the OME jump prompt are zero-based; PDF `--page` and its prompt are
+`--series` and the series jump prompt are zero-based; PDF `--page` and its prompt are
 one-based. PageUp/PageDown and brackets share the same document navigator; `p`
 reuses numeric entry without stealing the channel number shortcuts or gamma's
 `g` key. A clickable navigation bar shows the selection, count and PDF progress.
-For OME sources, `d` and clickable Z/T/Series chips select the dimension for
+For microscopy sources, `d` and clickable Z/T/Series chips select the dimension for
 brackets, PageUp/PageDown and `p`. Source Z/T axes come from `axis_info`, not the
 normalized block shape, which can contain absent singleton axes. New pages/series
 fit and initialize their own channels; Z/T steps preserve camera and display
@@ -449,7 +450,7 @@ included in export. Adding or changing tools retains previous areas. Areas may
 be cycled or deleted without starting another image read. Empty drafts are not
 features; unfinished or invalid polygons produce an error, not a partial export.
 The existing freeze, resize invalidation and deferred PDF handoff rules now apply
-to the whole collection. Collections do not span cameras, PDF pages or OME series.
+to the whole collection. Collections do not span cameras, PDF pages or microscopy series.
 
 `selection_geometry.py` is file-free: immutable rings, simple-ring validation,
 bounding rectangles and union masks. Rectangle boundaries use cell edges;
@@ -551,12 +552,9 @@ are opened on the one source-loader thread; the accepted handle becomes current
 only during the between-reads handoff. Shutdown stops the loader, joins display
 work, and then releases the active image and owner.
 
-ImageDataset currently lacks public series collection descriptors. twhy performs
-one separate metadata-only public `TiffInspector`/`ZarrInspector`/`CziInspector` discovery at
-initialization to obtain the series count. This may repeat startup metadata I/O;
-it is never performed for Z/T stepping. No private Omeify fields, CZI/TIFF XML or NGFF
-parsers are used. A future public collection descriptor can eliminate that extra
-startup discovery without changing the navigation model.
+The series count comes from `len(dataset.series_names)` on the open dataset.
+This avoids reopening the source for metadata inspection. Each series is
+validated when selected.
 
 The request target includes series, Z and T plus a monotonically increasing
 navigation epoch. Source-loader and render completions are checked independently.
@@ -593,7 +591,7 @@ codec, dataset model, storage cache, or Omeify policy is introduced.
 handle coordinates. `viewer/contrast.py` owns one cooperative full-estimate job,
 request revisions, manual-override protection, result retention, and mouse hit
 testing. `viewer/initial_contrast.py` supplies a smaller prepublication budget:
-OME-TIFF/Zarr/CZI scalar windows are chosen before the first frame or fall back
+Scalar microscopy windows are chosen before the first frame or fall back
 to first-preview limits, **never applied silently after first presentation**.
 The quick result may draw an immediate histogram while a more detailed H/A
 request runs on the existing display executor. A step reads one region or

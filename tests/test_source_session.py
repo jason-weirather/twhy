@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import tifffile
 from omeify import ImageLevel, ImageMetadata, ImageSource, LabelImage, MultichannelImage
-from omeify import OMETiffReader, PixelSize, RGBImage
+from omeify import Image, PixelSize, RGBImage, open_image as open_ome_image
 
 from conftest import write_pyramid
 from twhy import ChannelStyle, IntensityWindow, ReadBudgetExceeded, TextRenderer
@@ -16,7 +16,7 @@ from twhy import Viewport, ViewSession, resample_image
 @pytest.mark.parametrize("fixture_name", ["mif", "rgb"])
 def test_file_and_array_share_the_render_path(request, fixture_name):
     path, arrays = request.getfixturevalue(fixture_name)
-    with OMETiffReader(path) as file_image:
+    with open_ome_image(path) as file_image:
         if fixture_name == "rgb":
             array_image = RGBImage.from_array(
                 arrays[0], pixel_size=file_image.pixel_size,
@@ -54,7 +54,7 @@ def test_native_dtype_storage_and_raw_values(tmp_path, dtype, tiled, byteorder):
     data = np.arange(19 * 23).reshape(19, 23).astype(dtype) - 100
     path = tmp_path / "values.ome.tif"
     write_pyramid(path, data, levels=1, tiled=tiled, byteorder=byteorder, pixel_size=None)
-    with OMETiffReader(path) as image, ViewSession(image) as session:
+    with open_ome_image(path) as image, ViewSession(image) as session:
         samples = session.sample(session.plan(Viewport(2, 3, 10, 9), columns=10, rows=9))
         np.testing.assert_array_equal(samples.values[0], data[3:12, 2:12])
         assert session.info.pixel_size is None and session.info.pixel_aspect == 1
@@ -83,15 +83,15 @@ def test_metadata_and_region_never_materialize_whole_image(mif, monkeypatch):
         raise AssertionError("Whole-image materialization is forbidden")
     monkeypatch.setattr(tifffile.TiffPage, "asarray", prohibited)
     monkeypatch.setattr(tifffile.TiffPageSeries, "asarray", prohibited)
-    monkeypatch.setattr(OMETiffReader, "asarray", prohibited)
-    with OMETiffReader(mif[0]) as image, ViewSession(image) as session:
+    monkeypatch.setattr(Image, "asarray", prohibited)
+    with open_ome_image(mif[0]) as image, ViewSession(image) as session:
         viewport, limited = session.fit(columns=24, rows=12, renderer=TextRenderer())
         samples = session.sample(session.plan(viewport, columns=24, rows=12))
         assert not limited and np.isfinite(samples.values).any()
 
 
 def test_contrast_cache_lru_and_borrowed_lifetime(mif, monkeypatch):
-    with OMETiffReader(mif[0]) as image, ViewSession(image, cache_mib=800/1024**2) as session:
+    with open_ome_image(mif[0]) as image, ViewSession(image, cache_mib=800/1024**2) as session:
         calls = []
         original = image.read_region
         def record(*args, **kwargs):
@@ -150,7 +150,7 @@ def test_large_procedural_source_is_bounded_and_channel_aware():
 
 
 def test_rgb_read_budget_counts_all_samples(rgb, monkeypatch):
-    with OMETiffReader(rgb[0]) as image, ViewSession(image, max_read_pixels=299) as session:
+    with open_ome_image(rgb[0]) as image, ViewSession(image, max_read_pixels=299) as session:
         def forbidden(*args, **kwargs):
             raise AssertionError("Read must not start")
         monkeypatch.setattr(image, "read_region", forbidden)
@@ -159,7 +159,7 @@ def test_rgb_read_budget_counts_all_samples(rgb, monkeypatch):
 
 
 def test_fractional_viewport_and_letterbox(mif):
-    with OMETiffReader(mif[0]) as image, ViewSession(image) as session:
+    with open_ome_image(mif[0]) as image, ViewSession(image) as session:
         viewport = Viewport(4.2, 2.3, 23.6, 27.5)
         plan = session.plan(viewport, rows=40, columns=40, channels=[1])
         reference = resample_image(mif[1][0][1], rows=40, columns=40,
@@ -195,7 +195,7 @@ def test_declared_scales_do_not_use_rounded_extent_ratios():
 def test_unknown_level_scale_is_explicit_display_approximation(tmp_path):
     path = tmp_path / "unknown-scale.ome.tif"
     write_pyramid(path, np.ones((65, 97), np.uint16), declare_scales=False)
-    with OMETiffReader(path) as image, ViewSession(image) as session:
+    with open_ome_image(path) as image, ViewSession(image) as session:
         assert image.levels[2].downsample_yx is None
         assert session.info.levels[2].approximate
         assert session.info.levels[2].scale_x == 97 / 25
@@ -206,12 +206,12 @@ def test_unknown_level_scale_is_explicit_display_approximation(tmp_path):
                                              ([True], TypeError), ([1.2], TypeError),
                                              ([99], IndexError)])
 def test_invalid_display_selection(mif, selection, error):
-    with OMETiffReader(mif[0]) as image, ViewSession(image) as session, pytest.raises(error):
+    with open_ome_image(mif[0]) as image, ViewSession(image) as session, pytest.raises(error):
         session.plan(Viewport(0, 0, 10, 10), rows=10, columns=10, channels=selection)
 
 
 def test_failure_does_not_cache_partial_results(mif, monkeypatch):
-    with OMETiffReader(mif[0]) as image, ViewSession(image) as session:
+    with open_ome_image(mif[0]) as image, ViewSession(image) as session:
         def fail(*args, **kwargs):
             raise OSError("intentional read failure")
         monkeypatch.setattr(image, "read_region", fail)

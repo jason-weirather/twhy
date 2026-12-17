@@ -51,8 +51,8 @@ def write_demo(directory: Path) -> dict[str, Path]:
         for policy in ("xy", "xyz"):
             OMEZarrWriter(outputs[policy], tile_size=32, pyramid_levels=2).write_dataset(
                 dataset, pyramid_axes=policy)
-    for kind, path in outputs.items():
-        with open_dataset(path, input_type="ome_tiff" if kind == "tiff" else "ome_zarr") as ds:
+    for path in outputs.values():
+        with open_dataset(path) as ds:
             for t in range(4):
                 for z in range(9):
                     with ds.plane(t=t, z=z) as image:

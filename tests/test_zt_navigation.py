@@ -14,7 +14,7 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.mouse_events import MouseButton, MouseEvent, MouseEventType
 
-from omeify import Image, OMETiffReader
+from omeify import Image
 from twhy import IntensityWindow, TextRenderer, ViewSession, Viewport, open_image
 from twhy.cli import main
 from twhy.image_document import ImageDocument
@@ -87,12 +87,12 @@ async def browsing_stack(path, **kwargs):
 
 def test_metadata_first_defaults_borrowing_and_source_cache(stack_file, monkeypatch):
     path, data = stack_file
-    import twhy.ome_navigation as ingress
-    original, opens = ingress.open_ome_dataset, []
+    import omeify as ingress
+    original, opens = ingress.open_dataset, []
     def counted(*args, **kwargs):
         opens.append((args, kwargs))
         return original(*args, **kwargs)
-    monkeypatch.setattr(ingress, "open_ome_dataset", counted)
+    monkeypatch.setattr(ingress, "open_dataset", counted)
     doc = ImageDocument(path)
     first = doc.initialize()
     dataset = first.dataset
@@ -157,7 +157,7 @@ def test_invalid_initial_indices_fail_and_close(tmp_path, options):
 def test_public_fixed_image_and_cli_snapshot_use_selected_tiff_plane(stack_file, tmp_path, z, t):
     path, data = stack_file
     with open_image(path, z_index=z, t_index=t) as image:
-        assert isinstance(image, OMETiffReader)
+        assert image.input_format == "ome_tiff"
         np.testing.assert_array_equal(image.read_region(0, 32, 0, 48), data[t, :, z])
     out = tmp_path / f"z{z}-t{t}.txt"
     result = CliRunner().invoke(main, [str(path), "--z-index", str(z), "--t-index", str(t),
@@ -186,7 +186,7 @@ def test_cli_default_plane_matches_explicit_middle_z(stack_file, tmp_path):
 def test_view_sessions_never_evict_source_cache_on_channel_level_or_plane(stack_file, monkeypatch):
     from omeify import open_dataset
     path, _ = stack_file
-    with open_dataset(path, input_type="ome_tiff") as dataset:
+    with open_dataset(path, input_format="ome_tiff") as dataset:
         def forbidden(*args, **kwargs):
             raise AssertionError("twhy must not flush the provider's shared cache")
         monkeypatch.setattr(dataset, "clear_cache", forbidden)
@@ -464,11 +464,13 @@ def test_tiff_plane_selection_in_all_dimension_orders(tmp_path, axes):
         doc.close()
 
 
-def test_missing_dataset_api_has_actionable_install_hint(stack_file, monkeypatch):
+def test_failed_dataset_open_releases_document(stack_file, monkeypatch):
     import omeify
-    monkeypatch.delattr(omeify, "open_dataset")
+    def fail(*args, **kwargs):
+        raise ValueError("cannot open series")
+    monkeypatch.setattr(omeify, "open_dataset", fail)
     doc = ImageDocument(stack_file[0])
-    with pytest.raises(RuntimeError, match=r"omeify>=0\.25\.0"):
+    with pytest.raises(ValueError, match="cannot open series"):
         doc.initialize()
     assert doc._dataset_handle is None
 
@@ -478,9 +480,9 @@ def test_raster_rejects_ome_plane_flags(tmp_path, keyword):
     from PIL import Image as PillowImage
     path = tmp_path / "photo.png"
     PillowImage.new("RGB", (8, 8)).save(path)
-    with pytest.raises(ValueError, match="OME-TIFF, OME-Zarr and CZI"):
+    with pytest.raises(ValueError, match="microscopy inputs"):
         ImageDocument(path, **{keyword: 0})
-    with pytest.raises(ValueError, match="OME-TIFF, OME-Zarr and CZI"):
+    with pytest.raises(ValueError, match="microscopy inputs"):
         with open_image(path, **{keyword: 0}):
             pass
 

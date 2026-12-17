@@ -133,7 +133,7 @@ def test_real_tiff_estimator_matches_same_array_population(tmp_path):
     pixels = write_stack(path)
     # Census is exact and is independent of the histogram/pyramid rendering path.
     cfg = ContrastConfig(draws=1000, max_base_samples=100_000, bootstrap_replicates=0)
-    with open_dataset(path, input_type='ome_tiff') as dataset:
+    with open_dataset(path, input_format='ome_tiff') as dataset:
         actual = estimate_contrast(dataset, channel=1, config=cfg)
         assert dataset.is_open
     with ImageDataset.from_array(pixels, axes='TCZYX') as dataset:
@@ -191,7 +191,7 @@ def test_benchmark_script_real_tiff_and_exhaustive_cap(tmp_path):
     spec.loader.exec_module(module)
     path = tmp_path / 'benchmark.ome.tif'
     pixels = write_stack(path)
-    result = module.run_benchmark(path, input_type='ome_tiff', seeds=(1,),
+    result = module.run_benchmark(path, input_format='ome_tiff', seeds=(1,),
                                   config=ContrastConfig(draws=20, tile_size=8,
                                                         bootstrap_replicates=0),
                                   exhaustive_max_samples=pixels[:, 0].size)
@@ -199,4 +199,4 @@ def test_benchmark_script_real_tiff_and_exhaustive_cap(tmp_path):
     assert len(result['records']) == 2
     json.dumps(result, allow_nan=False)
     with pytest.raises(ValueError, match='exceeding cap'):
-        module.run_benchmark(path, input_type='ome_tiff', seeds=(), exhaustive_max_samples=2)
+        module.run_benchmark(path, input_format='ome_tiff', seeds=(), exhaustive_max_samples=2)

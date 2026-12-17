@@ -16,7 +16,7 @@ from ..selection_geometry import union_bounds
 from ..image_clip import clipboard_png, write_png_clip
 from ..png_clip import render_clip_png
 from ..pdf_text import extract_pdf_text
-from ..source_input import remote_scheme
+from ..source_input import protect_inputs, remote_scheme
 from ..text_clip import (
     CLIPBOARD_MODES, CLIP_SOURCES, ClipboardDelivery, clipboard_delivery,
     validate_clip_path, write_text_clip,
@@ -35,7 +35,8 @@ def file_stamp(path: Path) -> tuple[int, int, int, int]:
     return value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns
 
 
-def clip_options(*, source_path=None, output_text_clip=None, output_ansi_clip=None,
+def clip_options(*, source_path=None, backing_paths=(), output_text_clip=None,
+                 output_ansi_clip=None,
                  output_png_clip=None, output_geojson_clip=None, clipboard="auto",
                  clip_source="auto", clip_overwrite=True) -> None:
     """Preflight explicit destinations without creating or truncating any file."""
@@ -46,6 +47,7 @@ def clip_options(*, source_path=None, output_text_clip=None, output_ansi_clip=No
              if p is not None]
     source = None if source_path is None else Path(source_path)
     for path in paths:
+        protect_inputs(path, backing_paths)
         validate_clip_path(path, source=source, overwrite=clip_overwrite)
     for position, left in enumerate(paths):
         for right in paths[position + 1:]:
@@ -73,7 +75,9 @@ class ClipController:
             candidate = viewer.navigation.document.path
             source_path = (candidate if remote_scheme(candidate) is None and
                            Path(candidate).is_file() else None)
-        clip_options(source_path=source_path, output_text_clip=output_text_clip,
+        self.backing_paths = getattr(viewer.session, "backing_paths", ())
+        clip_options(source_path=source_path, backing_paths=self.backing_paths,
+                     output_text_clip=output_text_clip,
                      output_ansi_clip=output_ansi_clip, output_png_clip=output_png_clip,
                      output_geojson_clip=output_geojson_clip, clipboard=clipboard,
                      clip_source=clip_source, clip_overwrite=clip_overwrite)
@@ -370,7 +374,8 @@ class ClipController:
                 raise ValueError("Enter a file path")
             path = Path(text).expanduser()
             paths = {**self.paths, key: path}
-            clip_options(source_path=self.source, clip_overwrite=self.overwrite,
+            clip_options(source_path=self.source, backing_paths=self.backing_paths,
+                         clip_overwrite=self.overwrite,
                          output_text_clip=paths[False], output_ansi_clip=paths[True],
                          output_png_clip=paths["png"], output_geojson_clip=paths["geojson"])
         except (ValueError, OSError) as error:
@@ -444,6 +449,7 @@ class ClipController:
                     content = text_frame.to_text(ansi=key is True)
                 messages = []
                 if path is not None:
+                    protect_inputs(path, self.backing_paths)
                     write = write_png_clip if key == "png" else write_text_clip
                     write(path, content, source=source, overwrite=overwrite)
                     messages.append(f"Saved {label}: {path}")

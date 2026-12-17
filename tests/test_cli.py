@@ -111,10 +111,10 @@ def test_explicit_region_and_whole_image_snapshot_with_tiny_budget(mif, tmp_path
 
 
 def test_file_output_preflight_runs_before_decode(mif, tmp_path, monkeypatch):
-    from omeify import OMETiffReader
-    def forbidden(*args):
+    import omeify
+    def forbidden(*args, **kwargs):
         raise AssertionError("Input should not have been opened")
-    monkeypatch.setattr(OMETiffReader, "open", forbidden)
+    monkeypatch.setattr(omeify, "open_dataset", forbidden)
     out = tmp_path / "existing.txt"
     out.write_text("untouched")
     result = CliRunner().invoke(main, [str(mif[0]), "--snapshot", "-o", str(out), "--no-overwrite"])

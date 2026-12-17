@@ -11,7 +11,7 @@ from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from omeify import OMETiffReader
+from omeify import open_image as open_ome_image
 from twhy import TextRenderer, ViewSession, open_image
 from twhy.viewer import Viewer
 
@@ -243,7 +243,7 @@ async def test_sgr_mouse_wheel_drag_and_channel_click(mif):
 
 
 async def test_latest_request_wins_and_pending_reads_are_coalesced(mif, monkeypatch):
-    with (OMETiffReader(mif[0]) as source, ViewSession(source) as session,
+    with (open_ome_image(mif[0]) as source, ViewSession(source) as session,
           create_pipe_input() as pipe):
         started, release = threading.Event(), threading.Event()
         original = session.sample
@@ -273,7 +273,7 @@ async def test_latest_request_wins_and_pending_reads_are_coalesced(mif, monkeypa
 
 
 async def test_worker_failure_propagates_and_releases_resources(mif, monkeypatch):
-    with (OMETiffReader(mif[0]) as source, ViewSession(source) as session,
+    with (open_ome_image(mif[0]) as source, ViewSession(source) as session,
           create_pipe_input() as pipe):
         def broken(*args, **kwargs):
             raise OSError("intentional decode failure")
@@ -287,7 +287,7 @@ async def test_worker_failure_propagates_and_releases_resources(mif, monkeypatch
 
 
 async def test_quit_waits_for_inflight_decode(mif, monkeypatch):
-    with (OMETiffReader(mif[0]) as source, ViewSession(source) as session,
+    with (open_ome_image(mif[0]) as source, ViewSession(source) as session,
           create_pipe_input() as pipe):
         started, finished = threading.Event(), threading.Event()
         original = source.read_region

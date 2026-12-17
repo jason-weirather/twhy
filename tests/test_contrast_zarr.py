@@ -12,7 +12,7 @@ from zt_zarr_fixture import write_zarr_stack
 def test_real_ngff_census_and_fixed_budget_sampler(tmp_path, version, pyramid):
     path = tmp_path / 'contrast.zarr'
     values, _ = write_zarr_stack(path, version=version, pyramid=pyramid)
-    with open_dataset(path, input_type='ome_zarr') as dataset:
+    with open_dataset(path, input_format='ome_zarr') as dataset:
         result = estimate_contrast(dataset, channel=1, config=ContrastConfig(
             draws=1000, max_base_samples=100_000, bootstrap_replicates=0))
         assert result.exact

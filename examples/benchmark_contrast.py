@@ -1,8 +1,8 @@
 """Measure guided/uniform estimates against an optionally capped exhaustive reference.
 
 Examples (run from the checkout with its declared dependencies installed):
-    python examples/benchmark_contrast.py ~/Scratch/IDR/5514375.zarr --type ome_zarr
-    python examples/benchmark_contrast.py small.ome.tif --type ome_tiff \
+    python examples/benchmark_contrast.py example.ome.zarr --input-format ome_zarr
+    python examples/benchmark_contrast.py small.ome.tif --input-format ome_tiff \
         --exhaustive-max-samples 8000000 > contrast-benchmark.json
 
 No source image is written. JSON goes to stdout. Exhaustive validation is opt-in.
@@ -18,7 +18,7 @@ import platform
 
 import numpy as np
 
-from omeify import open_dataset
+from omeify import INPUT_SELECTIONS, open_dataset
 from twhy import ContrastConfig, estimate_contrast
 from twhy.contrast import weighted_quantile
 
@@ -45,13 +45,13 @@ def _exhaustive(dataset, channel, cap):
     return np.concatenate(parts)
 
 
-def run_benchmark(path, *, input_type, channel=0, series=0, group='', seeds=(0, 1, 2),
+def run_benchmark(path, *, input_format="auto", channel=0, series=0, group='', seeds=(0, 1, 2),
                   config=None, exhaustive_max_samples=0):
     config = config or ContrastConfig()
     records = []
     estimates = []
     opened = perf_counter()
-    with open_dataset(path, input_type=input_type, series=series, group=group) as dataset:
+    with open_dataset(path, input_format=input_format, series=series, group=group) as dataset:
         open_seconds = perf_counter() - opened
         shape, axes = dataset.shape, dataset.axes
         for seed in seeds:
@@ -106,7 +106,7 @@ def run_benchmark(path, *, input_type, channel=0, series=0, group='', seeds=(0, 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('path')
-    parser.add_argument('--type', required=True, choices=('ome_tiff', 'ome_zarr', 'czi'))
+    parser.add_argument('--input-format', default='auto', choices=INPUT_SELECTIONS)
     parser.add_argument('--channel', type=int, default=0)
     parser.add_argument('--series', type=int, default=0)
     parser.add_argument('--group', default='')
@@ -124,7 +124,7 @@ def main():
     config = ContrastConfig(draws=args.draws, max_base_samples=args.base_samples,
                             survey_samples=args.survey_samples, survey_reads=args.survey_reads,
                             bootstrap_replicates=args.bootstrap)
-    result = run_benchmark(args.path, input_type=args.type, channel=args.channel,
+    result = run_benchmark(args.path, input_format=args.input_format, channel=args.channel,
                            series=args.series, group=args.group, seeds=args.seeds, config=config,
                            exhaustive_max_samples=args.exhaustive_max_samples)
     print(json.dumps(result, indent=2, allow_nan=False))

@@ -1,14 +1,13 @@
 # Depth and time navigation
 
-Browse the Z sections, time points, and independent image series in an
-OME-TIFF, OME-Zarr or CZI without converting the source. Omeify handles storage and
-metadata; twhy keeps your camera and display settings as you move between planes.
+Browse Z sections and time points in OME-TIFF, OME-Zarr and CZI, or move
+through the focus planes of a Hamamatsu NDPI slide or local NDPIS set. twhy
+keeps your camera and display settings as you move between planes.
 
 ## Installation
 
-Python 3.12+ and NumPy 2.1+ are required. Install twhy normally; it automatically installs the
-compatible **Omeify 0.25.0+** once published. No CZI extra or Java
-runtime is needed.
+Python 3.12+ and NumPy 2.1+ are required. twhy 0.5.0 installs
+`omeify>=0.31.1,<0.32` automatically. No CZI extra or Java runtime is needed.
 
 ```bash
 uv tool install twhy
@@ -43,7 +42,8 @@ than one image series. `[` / `]` then switch entire series, not just Z planes;
 `p` followed by a zero-based series index jumps directly. Use `d` again to
 choose Z or T within the new series. Entering another series fits its image,
 resets its selected channels and uses middle Z / T=0; Z/T steps within the
-same series preserve display settings. This works in OME-TIFF, OME-Zarr and CZI.
+same series preserve display settings. Series navigation is available wherever
+Omeify exposes multiple series.
 CZI `--series` is the ordinal of sorted native scene IDs, not the native ID.
 
 Z, T and series indices are zero-based. A displayed `Z 4/8` means index four,
@@ -57,11 +57,16 @@ Opening a microscopy dataset without indices starts at middle Z (`size // 2`) an
 
 ```bash
 twhy stack.ome.tif
+twhy stack.ndpi --z-index 1
 twhy stack.ome.tif --z-index 4 --t-index 2
 twhy experiment.zarr --z-index 4 --t-index 2
 twhy experiment.czi --series 1 --z-index 4 --t-index 2
 twhy experiment.zarr --z-index 4 --t-index 2 --snapshot --ansi -o plane.ansi
 ```
+
+For a Hamamatsu focus stack, `--z-index 1` selects the second plane in ascending
+order of focus offset. `omeify inspect stack.ndpi` lists the offsets in nm.
+Pass the zero-based ordinal to twhy. NDPI and NDPIS have no time axis.
 
 Explicit invalid indices fail, including an index supplied for an absent axis.
 `--group` stays Zarr-only. Z/T arguments do not apply to SVS, raster frames or PDF.
@@ -108,10 +113,8 @@ canvas, then disappears. The last completed grid and its Z/T labels remain paire
 until the next frame is ready. Errors remain explicit in the navigation/footer.
 Omeify speculative prefetch is not enabled in this first integration.
 
-Series-count discovery uses one separate public Omeify metadata inspection at
-startup because ImageDataset currently lacks collection descriptors. It reads no
-pixels, but can repeat metadata requests. It is not repeated on Z/T changes.
-
+twhy gets the series count directly from `dataset.series_names` on the open
+Omeify dataset. Neither startup nor Z/T stepping needs a separate inspector.
 
 ## Time-series slideshow and animated GIFs
 
@@ -257,7 +260,7 @@ backend is missing. See `docs/validation.md` for what was actually executed.
 
 ## Stable contrast and uninterrupted presentation
 
-For OME-TIFF, OME-Zarr and CZI intensity sources, including ordinary 2D images,
+For microscopy intensity sources, including ordinary 2D images,
 a bounded base-pixel-guided estimate runs **before the first frame**, when fast
 enough. Otherwise the initial preview estimate is retained. In neither case
 does a later background computation silently change the displayed limits.

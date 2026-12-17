@@ -2,12 +2,9 @@
 
 Synthetic binary inputs use the independent fixture builder, not a mock decoder.
 The ingress and array-backed frontend cases test routing separately from decoding.
-The real integration cases require Omeify 0.25+ / czifile and never skip its absence.
+The real integration cases require Omeify 0.31.1+ / czifile and never skip its absence.
 """
 from __future__ import annotations
-
-import sys
-from types import ModuleType
 
 import numpy as np
 import pytest
@@ -30,63 +27,41 @@ def _no_eager_decode(*args, **kwargs):
 @pytest.mark.parametrize("suffix", (".czi", ".CZI", ".bin"))
 def test_ingress_magic_routes_to_czi_reader(tmp_path, monkeypatch, suffix):
     path = tmp_path / f"image{suffix}"
-    path.write_bytes(b"ZISRAWFILE" + bytes(80))
+    pixels = np.arange(2 * 3 * 4 * 5, dtype=np.uint16).reshape(2, 3, 4, 5)
+    write_czi(path, {3: pixels, 7: pixels + 500, 11: pixels + 1000}, axes="TZYX")
     assert image_kind(path) == "czi"
-    assert dataset_options(path, "czi", series=2) == {"input_type": "czi", "series": 2}
-    calls = []
-    sentinel = object()
-
-    class Reader:
-        def __init__(self, path_arg, **options):
-            calls.append((path_arg, options))
-
-        def __enter__(self):
-            return sentinel
-
-        def __exit__(self, *args):
-            calls.append("closed")
-
-    module = ModuleType("omeify")
-    module.CZIReader = Reader
-    monkeypatch.setitem(sys.modules, "omeify", module)
+    assert dataset_options(path, "czi", series=2) == {"input_format": "czi", "series": 2}
     monkeypatch.setattr("twhy.image_input.image_pyramid", _no_eager_decode)
     monkeypatch.setattr(PILImage, "open", _no_eager_decode)
     with open_image(path, series=2, z_index=1, t_index=0) as image:
-        assert image is sentinel
-    assert calls == [(path, {"series": 2, "z": 1, "t": 0}), "closed"]
+        assert image.input_format == "czi"
+        np.testing.assert_array_equal(image.asarray(), pixels[0, 1] + 1000)
+    assert not image.is_open
 
 
 def test_ingress_first_plane_and_document_discover_czi_scenes(tmp_path, monkeypatch):
-    """Exercise frontend dataset selection/ownership, not CZI decoding."""
-    from omeify import AxisInfo, ImageDataset
+    """The active dataset owns scene discovery as well as plane reads."""
+    import omeify
 
     path = tmp_path / "stack.czi"
-    path.write_bytes(b"ZISRAWFILE" + bytes(80))
     values = np.arange(2 * 3 * 4 * 5, dtype=np.uint16).reshape(2, 3, 4, 5)
+    write_czi(path, {3: values, 8: values + 500}, axes="TZYX")
     calls = []
+    open_dataset = omeify.open_dataset
 
     def dataset(source, **kwargs):
         calls.append((source, kwargs))
-        return ImageDataset.from_array(values, axes="TZYX", axis_info=(
-            AxisInfo("T", 2, "time"), AxisInfo("Z", 3, "space"),
-        ))
+        return open_dataset(source, **kwargs)
 
-    class Inspector:
-        def __init__(self, source, *, detail):
-            assert source == path and detail == 0
-            self.report = {"series": [{"scene_coordinate": 3}, {"scene_coordinate": 8}]}
-
-    # Use the real public array dataset, with a test double only for ingress.
-    import omeify
     monkeypatch.setattr(omeify, "open_dataset", dataset)
-    monkeypatch.setattr(omeify, "CziInspector", Inspector, raising=False)
+    monkeypatch.setattr(omeify, "CziInspector", None)
     with open_image(path, first_plane=True) as image:
         np.testing.assert_array_equal(image.asarray(), values[0, 1])
     doc = ImageDocument(path)
     item = doc.initialize()
     try:
         assert doc.is_dataset and doc.count == 2 and item.position == (0, 1, 0)
-        assert all(options == {"input_type": "czi", "series": 0} for _, options in calls)
+        assert all(options == {"input_format": "czi", "series": 0} for _, options in calls)
         sibling = doc.load_plane(0, z_index=2, t_index=1)
         try:
             assert sibling.dataset is item.dataset and len(calls) == 2
@@ -131,8 +106,6 @@ def stack(tmp_path):
 
 @pytest.mark.parametrize("pixel_size", (None, (0., 0.)))
 def test_real_czi_uncalibrated_mosaic_reads_and_snapshot(tmp_path, monkeypatch, pixel_size):
-    from omeify import CZIReader
-
     expected = np.arange(17*19, dtype=np.uint16).reshape(17, 19) * 10
     path = tmp_path / "mosaic.data"
     write_czi(path, expected, axes="YX", pixel_size=pixel_size,
@@ -141,7 +114,7 @@ def test_real_czi_uncalibrated_mosaic_reads_and_snapshot(tmp_path, monkeypatch, 
     monkeypatch.setattr("twhy.image_input.image_pyramid", _no_eager_decode)
     monkeypatch.setattr(PILImage, "open", _no_eager_decode)
     with open_image(path) as image, ViewSession(image) as session:
-        assert isinstance(image, CZIReader) and image.pixel_size is None
+        assert image.input_format == "czi" and image.pixel_size is None
         assert session.info.pixel_size is None and session.info.pixel_aspect == 1
         assert image.axis_info("Z") is None and image.axis_info("T") is None
         np.testing.assert_array_equal(image.read_region(3, 16, 5, 18), expected[3:16, 5:18])
@@ -241,8 +214,8 @@ def viewer_stack(stack, request, monkeypatch):
         import omeify
         from omeify import AxisInfo, ImageDataset, PixelSize
 
-        def open_array(path, *, input_type, series):
-            assert path == stack[0] and input_type == "czi"
+        def open_array(path, *, input_format, series):
+            assert path == stack[0] and input_format == "czi"
             data = stack[series + 1]
             return ImageDataset.from_array(
                 data, axes="TCZYX", pixel_size=PixelSize(.5, .75, "µm"),
@@ -251,13 +224,9 @@ def viewer_stack(stack, request, monkeypatch):
                            AxisInfo("Z", data.shape[2], "space")),
             )
 
-        class Inspector:
-            def __init__(self, path, *, detail):
-                assert path == stack[0] and detail == 0
-                self.report = {"series": [{"scene_coordinate": 3}, {"scene_coordinate": 12}]}
-
+        # Simulate the two collection entries on standalone array datasets.
+        monkeypatch.setattr(ImageDataset, "series_names", property(lambda _: ("A", "B")))
         monkeypatch.setattr(omeify, "open_dataset", open_array)
-        monkeypatch.setattr(omeify, "CziInspector", Inspector, raising=False)
     return stack
 
 
@@ -297,7 +266,9 @@ async def test_czi_scalar_startup_contrast(viewer_stack, monkeypatch):
 
     # A generous cooperative budget avoids timing sensitivity on loaded CI.
     monkeypatch.setattr("twhy.viewer.viewer.STARTUP_CONTRAST_SECONDS", 30.)
-    async with contrast_view(viewer_stack[0], automatic=True, window=None) as (viewer, nav, pipe, _, task):
+    async with contrast_view(viewer_stack[0], automatic=True, window=None) as (
+        viewer, nav, pipe, _, task
+    ):
         assert nav.document.kind == "czi" and len(viewer.contrast.startup_results) == 2
         windows = tuple(viewer.windows)
         pipe.send_text("H")
@@ -331,6 +302,6 @@ async def test_czi_time_playback(viewer_stack):
         camera, windows = viewer.viewport, tuple(viewer.windows)
         pipe.send_text("P")
         for t in (1, 2, 0):
-            await eventually(lambda: nav.active.t_index == t and not viewer.busy, task)
+            await eventually(lambda t=t: nav.active.t_index == t and not viewer.busy, task)
         assert nav.active.z_index == 2 and nav.active.dataset is owner
         assert viewer.viewport == camera and tuple(viewer.windows) == windows

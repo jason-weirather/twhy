@@ -51,6 +51,31 @@ class PyramidLevel:
         return left, top, right - left, bottom - top
 
 
+def working_levels(image: "Image") -> tuple[PyramidLevel, ...]:
+    """Use the supplied raster as the base for both display and contrast.
+
+    Omeify keeps the original pyramid on crops, resamples and at_level views.
+    Only the full native grid can use those level coordinates unchanged. A
+    top-left crop can have an identity transform but a smaller extent.
+    """
+    height, width = image.spatial_shape
+    base = PyramidLevel(0, height, width, 1.0, 1.0)
+    transform = image.transform
+    if (image.level_index != 0 or not transform.is_native
+            or image.extent_yx != transform.native_shape_yx):
+        return (base,)
+    levels = [base]
+    for item in image.levels[1:]:
+        offset = item.offset_yx
+        ly, lx = item.spatial_shape
+        scale = item.downsample_yx
+        sy, sx = (height / ly, width / lx) if scale is None else scale
+        oy, ox = (0.0, 0.0) if offset is None else offset
+        levels.append(PyramidLevel(item.index, ly, lx, sy, sx,
+                                   scale is None or offset is None, oy, ox))
+    return tuple(levels)
+
+
 @dataclass(frozen=True, slots=True)
 class ViewInfo:
     """Owned display metadata; neither a path nor a complete image is required."""
@@ -71,20 +96,10 @@ class ViewInfo:
         An unknown scale is never turned into physical calibration. The fallback
         preserves coarse browsing of third-party files, not exact registration.
         """
-        height, width = image.levels[0].spatial_shape
-        levels = []
-        for item in image.levels:
-            offset = item.offset_yx
-            ly, lx = item.spatial_shape
-            scale = item.downsample_yx
-            sy, sx = (height / ly, width / lx) if scale is None else scale
-            oy, ox = (0.0, 0.0) if offset is None else offset
-            levels.append(PyramidLevel(item.index, ly, lx, sy, sx,
-                                       scale is None or offset is None, oy, ox))
         size = image.pixel_size
         return cls(
-            name, (height, width), image.dtype, image.channel_names,
-            image.image_type == "rgb", tuple(levels),
+            name, image.spatial_shape, image.dtype, image.channel_names,
+            image.image_type == "rgb", working_levels(image),
             1.0 if size is None else size.y / size.x,
             None if size is None else size.to_tuple(),
         )

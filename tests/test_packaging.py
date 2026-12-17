@@ -20,7 +20,7 @@ def numpy_requirement() -> Requirement:
 
 @pytest.mark.parametrize("version", ["2.1.0", "2.2.6", "2.3.5"])
 def test_numpy_range_accepts_common_scientific_environments(version: str) -> None:
-    # Align with the core Omeify 0.25 CZI/codec dependency stack.
+    # Align with the core Omeify 0.31 CZI/codec dependency stack.
     assert version in numpy_requirement().specifier
 
 
@@ -66,8 +66,9 @@ def test_czi_dependency_requires_current_dataset_api_in_plain_and_s3_installs():
                    if Requirement(r).name == "omeify")
     s3 = next(Requirement(r) for r in project["optional-dependencies"]["s3"]
               if Requirement(r).name == "omeify")
-    assert "0.25.0" in runtime.specifier
-    assert "0.24.3" not in runtime.specifier
+    assert "0.31.1" in runtime.specifier
+    assert "0.31.0" not in runtime.specifier
+    assert "0.32.0" not in runtime.specifier
     assert "czi" not in project["optional-dependencies"]
     assert not any(Requirement(r).name == "czifile" for r in project["dependencies"])
     from packaging.specifiers import SpecifierSet

@@ -18,7 +18,7 @@ from statistics import median
 import sys
 from time import perf_counter
 
-from omeify import open_dataset
+from omeify import INPUT_SELECTIONS, open_dataset
 
 from twhy.startup_overview import startup_fit
 from twhy.text_renderer import TextRenderer
@@ -26,7 +26,7 @@ from twhy.view_session import ViewSession
 from twhy.viewer.rendering import terminal_lines
 
 
-def profile(path: str, *, input_type: str = "ome_tiff", series: int = 0,
+def profile(path: str, *, input_format: str = "auto", series: int = 0,
             z_index: int | None = None, first: int = 0, stop: int | None = None,
             columns: int = 100, rows: int = 30, mode: str = "blocks",
             cache_mib: int = 64, stream=None) -> list[dict]:
@@ -45,7 +45,7 @@ def profile(path: str, *, input_type: str = "ome_tiff", series: int = 0,
     writer = csv.DictWriter(stream, fieldnames=fields)
     writer.writeheader()
     timings = []
-    with open_dataset(path, input_type=input_type, series=series,
+    with open_dataset(path, input_format=input_format, series=series,
                       cache_bytes=cache_mib * 1024 * 1024) as dataset:
         depth = dataset.axis_info("Z")
         z = (None if depth is None else depth.size // 2 if z_index is None else z_index)
@@ -111,9 +111,8 @@ def profile(path: str, *, input_type: str = "ome_tiff", series: int = 0,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("path", help="Local OME-TIFF or OME-Zarr dataset")
-    parser.add_argument("--type", dest="input_type", default="ome_tiff",
-                        choices=("ome_tiff", "ome_zarr", "czi"))
+    parser.add_argument("path", help="Microscopy dataset with a time axis")
+    parser.add_argument("--input-format", default="auto", choices=INPUT_SELECTIONS)
     parser.add_argument("--series", type=int, default=0)
     parser.add_argument("--z-index", type=int)
     parser.add_argument("--first", type=int, default=0)
@@ -124,7 +123,7 @@ def main() -> None:
                         default="blocks")
     parser.add_argument("--cache-mib", type=int, default=64)
     args = parser.parse_args()
-    profile(args.path, input_type=args.input_type, series=args.series,
+    profile(args.path, input_format=args.input_format, series=args.series,
             z_index=args.z_index, first=args.first, stop=args.stop,
             columns=args.columns, rows=args.rows, mode=args.mode,
             cache_mib=args.cache_mib)

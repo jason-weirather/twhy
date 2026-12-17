@@ -2,7 +2,7 @@
 
 **Whole-slide microscopy, ordinary images, and scientific PDFs, right in your terminal.**
 
-`twhy` is a zoomable, full-screen image viewer made of *actual terminal characters*. Open an OME-TIFF, SVS, CZI, or OME-Zarr slide, explore multichannel fluorescence and Z/T stacks, inspect a PNG, or page through a PDF. No browser, image server, X11, graphics protocol, or GPU required.
+`twhy` is a zoomable, full-screen image viewer made of *actual terminal characters*. Open a [whole slide](#supported-files) directly, explore multichannel fluorescence and Z/T stacks, inspect a PNG, or page through a PDF. No browser, image server, X11, graphics protocol, or GPU required.
 
 I had a use case for this on a remote cluster with thousands of images. Sometimes
 I just needed the tissue's shape, a rough count of regions of interest, or to tell
@@ -81,9 +81,9 @@ From a cloned checkout, for development:
 python -m pip install -e '.[dev]'
 ```
 
-CZI and Z/T navigation use **Omeify 0.25.0 or newer**, installed automatically
-as a package dependency. No CZI extra or Java runtime is required. twhy 0.3.0
-is the previous compatibility release for Python 3.11 / NumPy 1.x environments.
+twhy 0.5.0 installs `omeify>=0.31.1,<0.32` for microscopy inputs.
+No CZI extra or Java runtime is required. Use twhy 0.3.0 for older
+Python 3.11 / NumPy 1.x environments.
 [Z/T navigation and examples](docs/z_t_support.md).
 
 PDF support is **included** in the standard install. No special extra or system PDF converter is needed.
@@ -94,6 +94,11 @@ PDF support is **included** in the standard install. No special extra or system 
 twhy photo.png                         # PNG, JPEG, WebP, and more
 twhy paper.pdf                         # page navigation and progressive detail
 twhy slide.svs                         # Aperio whole-slide RGB
+twhy slide.ndpi                        # Hamamatsu RGB or intensity
+twhy panel.ndpis --channel 0 --channel 1  # local manifest and its NDPI files
+twhy panel.qptiff                      # Akoya RGB or multichannel
+twhy slide.scn                         # Leica brightfield
+twhy slide.isyntax                     # Philips whole-slide RGB
 twhy slide.czi                         # ZEISS RGB, scalar or multichannel scene
 twhy experiment.czi --series 1 --z-index 2 --t-index 0
 twhy slide.ome.tif                     # OME-TIFF, grayscale or multichannel
@@ -133,7 +138,7 @@ pyramid. [Navigation, playback, limitations, and public test inputs](docs/z_t_su
 
 ## Why a terminal viewer?
 
-- **Whole-slide without whole-slide RAM use:** regional TIFF/SVS/CZI/Zarr reads and pyramids, with bounded previews and useful zoomed-out overviews.
+- **Whole-slide viewing** uses regional reads and stored pyramids to limit memory use during zoom and pan.
 - **Multichannel, not just RGB:** select channels, change pseudocolors, and adjust each marker's display window and gamma without modifying source pixels.
 - **PDFs and everyday images:** ordinary images use in-memory pyramids; PDFs refine progressively from a quick preview to higher-detail pages.
 - **Real characters:** colored `▀` half-blocks, Braille detail, shape-oriented Unicode art, and portable ASCII modes.
@@ -209,11 +214,10 @@ into separate image series in one OME-TIFF instead.
 **Full-resolution pixels, not a screenshot:** Omeify reads the original image,
 not the terminal preview. Omeify writes each polygon's enclosing rectangle and
 masks pixels outside the polygon by default; keep the GeoJSON for the outlines.
-Use the same source image,
-series, Z/T plane, and orientation in both steps. For a CZI, add
-`--type czi` to `omeify crop` and use the same zero-based scene ordinal as
-`twhy --series`; coordinates are scene-local base pixels. Crop export still
-requires known or explicitly supplied physical XY calibration. Z/T indices are not embedded
+Use the same source image, series, Z/T plane, and orientation in both steps.
+For CZI, give `omeify crop` the same zero-based scene ordinal as `twhy --series`.
+Coordinates are scene-local base pixels. Crop export still requires known or
+explicitly supplied physical XY calibration. Z/T indices are not embedded
 in the anonymous GeoJSON; record them and pass matching `--z-index`/`--t-index`
 to Omeify when cropping a stack. Annotation placement follows the terminal
 grid, so zoom in before drawing for finer boundaries.
@@ -223,19 +227,29 @@ grid, so zoom in before drawing for finer boundaries.
 
 | Format | What twhy does |
 |---|---|
-| OME-TIFF | Regional microscopy viewing, channels, series, Z slices and time points |
-| Aperio SVS | RGB whole-slide viewing using available stored levels |
+| TIFF / BigTIFF | Grayscale, RGB and declared channel stacks |
+| OME-TIFF | Channels, series, Z slices and time points |
+| Aperio SVS | RGB whole-slide viewing using stored levels |
+| Akoya QPTIFF, including Fusion | RGB or multichannel fluorescence |
+| Indica Labs / HALO mIF TIFF | Individual marker channels and color composites |
+| Hamamatsu NDPI | RGB or single-channel slides, including focus stacks |
+| Hamamatsu NDPIS | Local manifest and its NDPI members as a multichannel image |
+| Leica SCN | Brightfield RGB slides |
+| Philips iSyntax | RGB whole-slide image and stored pyramid |
 | OME-Zarr | Local/HTTP(S)/optional S3, regional reads, series and Z/T navigation |
-| ZEISS CZI | Regional scalar/RGB viewing, native pyramids, mosaics, scenes and Z/T; bounded downloads for remote files |
+| ZEISS CZI | Scalar or RGB scenes, native pyramids, mosaics and Z/T navigation |
 | PNG, JPEG, WebP, BMP, TGA, PPM | Ordinary raster viewing with zoom and pan |
 | Animated GIF | Loop by default using GIF delays, with frame stepping and a bounded prepared-frame cache |
 | APNG, animated WebP | View a selected frame; interactive playback is not implemented |
 | PDF | Navigate pages; progressively improve raster detail; copy embedded text from a rectangular selection |
 
-CZI follows Omeify's supported acquisition layouts: self-contained regular scalar
-or packed RGB scenes. Uncalibrated images are viewable without inventing physical
-spacing; unsupported acquisition modes fail rather than falling back to another
-decoder.
+Omeify identifies the microscopy format and whether the image has RGB pixels
+or separate intensity channels. Use [`--input-format`](docs/reference.md#local-and-remote-inputs)
+to select a format explicitly. For a Hamamatsu panel, open the local `.ndpis`
+manifest with its member files in place. Without it, open each `.ndpi` individually.
+
+CZI supports self-contained regular intensity or packed RGB scenes. You can
+view uncalibrated images without supplying a physical pixel size.
 
 For advanced flags, channel/series semantics, color modes, cache limits, clipboard behavior, and format caveats, use the **[full reference](https://github.com/jason-weirather/twhy/blob/main/docs/reference.md)**. Architecture notes are in [docs/architecture.md](https://github.com/jason-weirather/twhy/blob/main/docs/architecture.md).
 
@@ -275,7 +289,7 @@ print(frame.to_text())
 
 ## Optional remote sources
 
-Local files are the main workflow. `twhy` also supports HTTP(S) images/CZI/PDFs (bounded download) and HTTP(S) OME-Zarr (regional chunk reads). For native S3 or S3-compatible stores, install `twhy[s3]` and use your normal AWS credentials or an endpoint override. No S3 setup is needed for local images, slides, or PDFs. [Remote input reference](https://github.com/jason-weirather/twhy/blob/main/docs/reference.md#local-and-remote-inputs).
+Local files are the main workflow. `twhy` also supports single-file images and PDFs over HTTP(S) (bounded download) and HTTP(S) OME-Zarr (regional chunk reads). For native S3 or S3-compatible stores, install `twhy[s3]` and use your normal AWS credentials or an endpoint override. No S3 setup is needed for local images, slides, or PDFs. [Remote input reference](https://github.com/jason-weirather/twhy/blob/main/docs/reference.md#local-and-remote-inputs).
 
 ## Release media and provenance
 

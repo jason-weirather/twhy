@@ -32,7 +32,7 @@ if needed. **a** retains the earlier visible-preview auto-window behavior. An
 explicit adjustment, including a/gamma/limit editing, protects that channel from
 an automatic result already in flight. H alone does not apply a recommendation.
 
-Interactive scalar OME-TIFF, OME-Zarr and CZI sources (both ordinary 2D mIF and
+Interactive scalar microscopy sources (both ordinary 2D mIF and
 Z/T stacks) try a **single bounded prepublication** estimate for each initially
 selected channel. A quick frozen-pilot/base-pixel experiment finishes before the
 first glyph frame or is abandoned after a cooperative 1.25-second budget.
@@ -80,7 +80,7 @@ viewer behavior is unchanged; snapshots retain their prior contrast behavior.
 from omeify import open_dataset
 from twhy import ContrastConfig, estimate_contrast, render_histogram
 
-with open_dataset("experiment.zarr", input_type="ome_zarr") as dataset:
+with open_dataset("experiment.zarr") as dataset:
     result = estimate_contrast(dataset, channel=0, config=ContrastConfig(seed=17))
     print(result.window)
     report = result.to_dict()  # twhy.contrast/1; JSON-compatible detached values

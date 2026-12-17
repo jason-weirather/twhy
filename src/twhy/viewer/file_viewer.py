@@ -55,7 +55,7 @@ async def _view_resolved_file(path, *, series=0, page=None, frame=None, pdf_max_
         raise ValueError("--pdf-cache-pages applies only to PDF")
     if document.kind == "raster":
         if play_fps is not None or autoplay is not None:
-            raise ValueError("Playback requires an animated GIF or OME time axis")
+            raise ValueError("Playback requires an animated GIF or a microscopy time axis")
         name = document.source_name
         if frame is not None:
             name += f" | frame {frame} (0-based)"
@@ -124,5 +124,5 @@ async def view_file(path, *, max_remote_mib=DEFAULT_MAX_REMOTE_MIB,
         await _view_resolved_file(
             source.path, source_name=label,
             s3_endpoint_url=s3_endpoint_url, s3_anonymous=s3_anonymous,
-            input_format="zarr" if source.is_zarr else "auto", **kwargs,
+            input_format=input_format, **kwargs,
         )

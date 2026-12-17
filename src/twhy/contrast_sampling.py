@@ -16,6 +16,7 @@ from time import monotonic
 import numpy as np
 
 from .contrast_statistics import ContrastConfig, ContrastEstimate, summarize_draws
+from .view_info import working_levels
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,11 +73,12 @@ class _Source:
         self.generation = getattr(source, "generation", None)
         self.scope = "dataset" if self.dataset else "image"
         if self.dataset:
-            base = source.levels[0]
+            source_levels = source.levels
+            base = source_levels[0]
             self.shape = tuple(base.axis(a).size if base.axis(a) else 1 for a in "TZYX")
             levels = []
             plane_geometry = None
-            for level in source.levels:
+            for level in source_levels:
                 shape, scale, offset = [], [], []
                 for name in "TZYX":
                     a, b = base.axis(name), level.axis(name)
@@ -106,18 +108,19 @@ class _Source:
                 else:
                     levels.append(_Level(level.index, tuple(shape), tuple(scale), tuple(offset)))
         else:
-            self.shape = (1, 1, *source.levels[0].spatial_shape)
+            source_levels = working_levels(source)
+            self.shape = (1, 1, *source.spatial_shape)
             levels = []
-            for level in source.levels:
-                ds, edge = level.downsample_yx, level.offset_yx
-                if level.index == 0:
-                    ds, edge = (1., 1.), (0., 0.)
-                if ds is not None and edge is not None:
-                    offset = tuple(edge[i] + (ds[i] - 1) / 2 for i in range(2))
-                    levels.append(_Level(level.index, (1, 1, *level.spatial_shape),
-                                         (1., 1., *ds), (0., 0., *offset)))
+            for level in source_levels:
+                if level.approximate:
+                    continue
+                sy, sx = level.scale_y, level.scale_x
+                oy = level.offset_y + (sy - 1) / 2
+                ox = level.offset_x + (sx - 1) / 2
+                levels.append(_Level(level.index, (1, 1, level.height, level.width),
+                                     (1., 1., sy, sx), (0., 0., oy, ox)))
         self.levels = tuple(levels)
-        self.has_unmapped_levels = len(levels) != len(source.levels)
+        self.has_unmapped_levels = len(levels) != len(source_levels)
         self._borrowed = None if self.dataset else source.with_metadata().open()
         if self._borrowed is not None:
             self.source = self._borrowed
@@ -139,9 +142,9 @@ class _Source:
                 z=z if source.axis_info("Z", native_level=level) else None,
                 native_level=level,
             )
-            read_level = 0
+            read_level = None
         else:
-            context, read_level = nullcontext(self.source), level
+            context, read_level = nullcontext(self.source), level or None
         with context as image:
             values = image.read_region(*bounds, level=read_level, channels=[self.channel])
             if image.axes == "CYX":

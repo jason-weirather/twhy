@@ -1,6 +1,6 @@
 """File ingress into the existing Omeify Image -> ViewSession display pipeline.
 
-OME-TIFF, Aperio SVS, CZI and OME-Zarr stay regional through Omeify. An ordinary
+Microscopy inputs stay regional through Omeify. An ordinary
 raster or one PDF page is decoded once, given a RAM-only display pyramid,
 and wrapped through Omeify's public array API. No temporary TIFF, converter subprocess, backend
 registry, or alternative sampling/rendering path is involved.
@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 
 from .image_pyramid import image_pyramid
 from .source_input import (
-    DEFAULT_MAX_REMOTE_MIB, is_zarr_input, remote_scheme, resolve_input, s3_options,
+    DEFAULT_MAX_REMOTE_MIB, is_zarr_input, looks_like_ndpis, remote_scheme, resolve_input,
 )
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ DEFAULT_PDF_DPI = 144.0
 # Explicit allowlist: do not let Pillow's EPS/PS plugins launch Ghostscript.
 RASTER_FORMATS = ("PNG", "JPEG", "WEBP", "BMP", "GIF", "ICO", "PPM", "TGA")
 CZI_HEADER = b"ZISRAWFILE"
-MICROSCOPY_KINDS = frozenset(("tiff", "zarr", "czi"))
+MICROSCOPY_KINDS = frozenset(("tiff", "zarr", "czi", "isyntax", "ndpis"))
 TIFF_HEADERS = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 # PDFium is not thread-safe, even for different documents. All twhy PDF calls,
 # including import, construction, rendering and cleanup, share this lock. Other
@@ -39,28 +39,30 @@ PDF_LOCK = RLock()
 
 def image_kind(
     path: str | Path, *, input_format: str = "auto"
-) -> Literal["tiff", "pdf", "raster", "zarr", "czi"]:
-    """Select ingress from content, not a filename extension or decoder failure."""
+) -> Literal["tiff", "pdf", "raster", "zarr", "czi", "isyntax", "ndpis"]:
+    """Route by explicit format or a bounded header check before decoding."""
     if is_zarr_input(path, input_format=input_format):
         return "zarr"
     if remote_scheme(path):
         raise ValueError("Remote ordinary files must be staged through resolve_input first")
+    if input_format != "auto":
+        return input_format if input_format in {"czi", "ndpis", "isyntax"} else "tiff"
     with Path(path).open("rb") as stream:
-        header = stream.read(1024)
+        header = stream.read(4096)
     if header.startswith(CZI_HEADER):
         return "czi"
     if header[:4] in TIFF_HEADERS:
         return "tiff"
-    if header.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
+    prefix = header.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if prefix.startswith(b"%PDF-"):
         return "pdf"
+    # Only discriminate microscopy from the raster allowlist here. Omeify
+    # validates the actual XML or manifest (including UTF-16 and member paths).
+    if prefix.startswith(b"<") and b"DPUfsImport" in prefix:
+        return "isyntax"
+    if Path(path).suffix.lower() == ".ndpis" or looks_like_ndpis(header):
+        return "ndpis"
     return "raster"
-
-
-def is_dataset_kind(path: str | Path, kind: str) -> bool:
-    """True for inputs with persistent Omeify series and Z/T navigation."""
-    return kind in {"zarr", "czi"} or (
-        kind == "tiff" and Path(path).suffix.casefold() != ".svs"
-    )
 
 
 def _index(value: int, name: str, *, minimum: int = 0) -> int:
@@ -128,7 +130,8 @@ def _raster_pixels(path: Path, frame: int, background: tuple[int, int, int]) -> 
                 return np.array(rgb, copy=True)
     except UnidentifiedImageError as error:
         raise ValueError(
-            "Unsupported or unrecognized image. Supported: OME-TIFF, SVS, CZI, OME-Zarr, PNG, JPEG, WebP, "
+            "Unsupported or unrecognized image. Supported: TIFF/BigTIFF, OME-TIFF, "
+            "SVS, QPTIFF, SCN, Indica, NDPI, NDPIS, iSyntax, CZI, OME-Zarr, PNG, JPEG, WebP, "
             "BMP, GIF, ICO, PPM/PGM/PBM, TGA, and PDF. "
             "SVG, EPS/PS, HEIC/AVIF and raw camera formats are not enabled."
         ) from error
@@ -194,7 +197,7 @@ def open_image(
             resource.path, series=series, page=page, frame=frame, pdf_dpi=pdf_dpi,
             background=background, group=group, z_index=z_index, t_index=t_index,
             s3_endpoint_url=s3_endpoint_url, s3_anonymous=s3_anonymous,
-            input_format="zarr" if resource.is_zarr else "auto", first_plane=first_plane,
+            input_format=input_format, first_plane=first_plane,
         ) as image:
             yield image
 
@@ -213,9 +216,8 @@ def _open_resolved_image(
     series and frame are zero-based; PDF page is one-based (default 1).
     Ordinary images default to frame 0, PDFs to 144 DPI, transparency to white.
     Options for another input kind are rejected instead of silently ignored.
-    OME-TIFF uses OMETiffReader; .svs TIFFs use AperioSVSReader. Both retain
-    the source levels and regional reads without constructing a RAM pyramid.
-    CZI uses CZIReader and OME-Zarr uses OMEZarrReader, with the same contract.
+    Omeify selects the microscopy profile, source levels and channel model.
+    Explicit input_format values pass through to the same reader as in the viewer.
 
     Other inputs are eagerly decoded into RAM, retaining the original decoded
     base resolution and area-mean overview levels. PDF resolution is fixed when
@@ -244,58 +246,27 @@ def _open_resolved_image(
     matte = _background(background)
     if not isinstance(first_plane, bool):
         raise TypeError("first_plane must be boolean")
-    is_dataset = is_dataset_kind(path, kind)
     if group and kind != "zarr":
         raise ValueError("--group only applies to OME-Zarr")
-    if not is_dataset and (z_index is not None or t_index is not None):
-        raise ValueError("--z-index and --t-index only apply to OME-TIFF, OME-Zarr and CZI")
-    if first_plane and is_dataset:
+    if kind in MICROSCOPY_KINDS:
         if page is not None or frame is not None or pdf_dpi is not None or background is not None:
-            raise ValueError("Dataset inputs use --series/--z-index/--t-index; "
+            raise ValueError("Dataset inputs use --series/--z-index/--t-index. "
                              "PDF/raster options do not apply")
-        from .ome_navigation import initial_plane, open_ome_dataset
-        with open_ome_dataset(path, kind, series=series, group=group,
-                              s3_endpoint_url=s3_endpoint_url,
-                              s3_anonymous=s3_anonymous) as dataset:
-            with initial_plane(dataset, z_index=z_index, t_index=t_index) as image:
+        import omeify
+        from .ome_navigation import dataset_options, initial_plane
+        options = dataset_options(path, kind, input_format=input_format, series=series,
+                                  group=group, s3_endpoint_url=s3_endpoint_url,
+                                  s3_anonymous=s3_anonymous)
+        if first_plane:
+            with omeify.open_dataset(path, **options) as dataset:
+                with initial_plane(dataset, z_index=z_index, t_index=t_index) as image:
+                    yield image
+        else:
+            with omeify.open_image(path, **options, z=z_index, t=t_index) as image:
                 yield image
         return
-    if kind == "czi":
-        if page is not None or frame is not None or pdf_dpi is not None or background is not None:
-            raise ValueError("CZI uses --series/--z-index/--t-index, not PDF/raster options")
-        from omeify import CZIReader
-        with CZIReader(path, series=series, z=z_index, t=t_index) as image:
-            yield image
-        return
-    if kind == "zarr":
-        if page is not None or frame is not None or pdf_dpi is not None or background is not None:
-            raise ValueError(
-                "OME-Zarr uses --series/--group/--z-index/--t-index, not PDF/raster options"
-            )
-        from omeify import OMEZarrReader
-        options = (s3_options(s3_endpoint_url, anonymous=s3_anonymous)
-                   if remote_scheme(path) == "s3" else None)
-        with OMEZarrReader(path, series=series, group=group, z=z_index, t=t_index,
-                           storage_options=options) as image:
-            yield image
-        return
-    if kind == "tiff":
-        if page is not None or frame is not None or pdf_dpi is not None or background is not None:
-            raise ValueError(
-                "TIFF uses --series; --page/--frame/PDF DPI/--background do not apply"
-            )
-        # File magic establishes TIFF first; the .svs suffix selects Omeify's
-        # Aperio profile within TIFF. AperioSVSReader validates the container, so
-        # renaming a non-SVS TIFF does not silently reclassify its pixels.
-        # Neither path invokes Pillow, TIFF conversion or a RAM pyramid.
-        if path.suffix.casefold() == ".svs":
-            from omeify import AperioSVSReader as reader
-        else:
-            from omeify import OMETiffReader as reader
-        options = {} if path.suffix.casefold() == ".svs" else {"z": z_index, "t": t_index}
-        with reader(path, series=series, **options) as image:
-            yield image
-        return
+    if z_index is not None or t_index is not None:
+        raise ValueError("--z-index and --t-index apply only to microscopy inputs")
     if series != 0:
         raise ValueError(
             "--series applies only to microscopy inputs; use --page for PDF or --frame for images"

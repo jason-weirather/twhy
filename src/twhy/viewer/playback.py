@@ -1,4 +1,4 @@
-"""Slideshow clock for animated GIFs and OME time series.
+"""Slideshow clock for animated GIFs and microscopy time series.
 
 Frames advance only after the previous frame has been *presented*. A slow read
 stretches the dwell time: playback never skips observations or accumulates an
@@ -43,7 +43,7 @@ class PlaybackController:
             self.kind = None
         self.fps = playback_rate(fps)
         if (fps is not None or autoplay is not None) and self.kind is None:
-            raise ValueError("Playback requires an animated GIF or OME time axis")
+            raise ValueError("Playback requires an animated GIF or a microscopy time axis")
         self.playing = bool(self.kind == "gif") if autoplay is None else bool(autoplay)
         self._last_position = None
         self._deadline: float | None = None
@@ -159,7 +159,7 @@ class PlaybackController:
                     await asyncio.wait_for(self._event.wait(), timeout=seconds)
                     self._event.clear()
                     continue
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
             self._ready = False
             self._deadline = None

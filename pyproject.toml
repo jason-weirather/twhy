@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "twhy"
-version = "0.4.2"
+version = "0.5.0"
 description = "Zoomable microscopy, image and PDF previews in a text terminal"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,7 +16,7 @@ dependencies = [
     "coolname>=2.2,<6",
     "numpy>=2.1,<3",
     "scipy>=1.14,<2",
-    "omeify>=0.26.0,<0.27",
+    "omeify>=0.31.1,<0.32",
     "pillow>=11.3,<13",
     "pypdfium2>=4.30,<6",
     "prompt-toolkit>=3.0.52,<4",
@@ -25,7 +25,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # Optional AWS/S3-compatible transport. Local and HTTP(S) Zarr need no extra.
-s3 = ["omeify[s3]>=0.25.0"]
+s3 = ["omeify[s3]>=0.31.1,<0.32"]
 dev = [
     "pytest>=8,<10",
     "pytest-asyncio>=0.24",

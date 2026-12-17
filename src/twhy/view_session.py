@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from math import ceil, floor, isfinite
 from numbers import Integral
+from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -101,6 +102,8 @@ class ViewSession:
     Closing the session never closes its parent image. Closing/reopening the
     parent invalidates the session, including cached previews. Optional runtime
     overviews are display-only reductions, never new source levels or files.
+    Cropped, resampled and at_level images use their local raster for coordinates
+    and sample budgets. Omeify may decode more pixels to compute a resample.
     Calls within the session are serialized;
     callers must not concurrently mutate or close the parent.
     """
@@ -137,6 +140,11 @@ class ViewSession:
         self._cache_bytes = 0
         self._lock = RLock()
         self._context_active = False
+
+    @property
+    def backing_paths(self) -> tuple[Path, ...]:
+        """Local files or store roots that must survive a viewer export."""
+        return self._image.backing_paths
 
     @property
     def info(self) -> ViewInfo:
@@ -197,6 +205,12 @@ class ViewSession:
             spec, _ = self._overviews.spec(self.info, selected, self.max_read_pixels)
             return spec is not None
 
+    def _read_region(
+        self, channel: int, level: int, bounds: tuple[int, int, int, int],
+    ) -> NDArray:
+        # An explicit Omeify level=0 would switch a working view back to native.
+        return self._image[channel].read_region(*bounds, level=level or None)
+
     def step_overview(self, channels: Sequence[int] = (0,)) -> OverviewProgress:
         """Prepare at most one native chunk of an optional whole-image display cache.
 
@@ -210,10 +224,9 @@ class ViewSession:
             self._require_image_open()
             selected = self._select_channels(channels)
 
-            def read(channel, level, bounds):
-                return self._image[channel].read_region(*bounds, level=level)
-
-            progress = self._overviews.step(self.info, selected, self.max_read_pixels, read)
+            progress = self._overviews.step(
+                self.info, selected, self.max_read_pixels, self._read_region,
+            )
             if progress.published:
                 # Existing ViewSamples (including frozen selections) remain valid,
                 # but an old sparse preview must not hide a completed reduction.
@@ -372,7 +385,7 @@ class ViewSession:
                         # Each native region is small. Sum of all such reads,
                         # including every RGB sample/selected channel, is <=budget.
                         readings = [patch_mean(
-                            self._image[channel].read_region(*region, level=plan.level.index),
+                            self._read_region(channel, plan.level.index, region),
                             coverage_bounds=plan.level.coverage_bounds(self.info.shape, region),
                         ) for region in overview.regions]
                         tail = (3,) if self.info.is_rgb else ()
@@ -382,9 +395,7 @@ class ViewSession:
                             grid, overview, viewport=plan.viewport, shape=self.info.shape,
                             rows=rows, columns=columns)
                     else:
-                        pixels = self._image[channel].read_region(
-                            y0, y1, x0, x1, level=plan.level.index,
-                        )
+                        pixels = self._read_region(channel, plan.level.index, plan.bounds)
                         viewport, level = plan.viewport, plan.level
                         preview = resample_image(
                             pixels, rows=rows, columns=columns,

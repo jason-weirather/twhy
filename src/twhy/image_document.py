@@ -1,4 +1,4 @@
-"""Document selection and explicit ownership, above the unchanged Omeify Image API."""
+"""Document selection and ownership for microscopy datasets, rasters and PDFs."""
 
 from __future__ import annotations
 
@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .image_input import (
-    _background, _index, array_image, image_kind, is_dataset_kind, open_image, pdf_page_count,
+    MICROSCOPY_KINDS, _background, _index, array_image, image_kind, open_image, pdf_page_count,
 )
 from .raster_animation import GIFAnimation, is_gif
-from .ome_navigation import DatasetHandle, initial_plane, series_count
+from .ome_navigation import DatasetHandle, initial_plane
 from .pdf_workers import DEFAULT_PDF_MAX_DPI, pdf_dpi_steps
 from .source_input import display_name, remote_scheme
 
@@ -83,6 +83,7 @@ class ImageDocument:
                  s3_anonymous: bool = False, input_format: str = "auto",
                  source_name: str | None = None) -> None:
         self.path = str(path) if remote_scheme(path) else Path(path).resolve()
+        self.input_format = input_format
         self.kind = image_kind(self.path, input_format=input_format)
         self.animation = None
         self.group, self.z_index, self.t_index = group, z_index, t_index
@@ -93,11 +94,11 @@ class ImageDocument:
         self.frame = None if frame is None else _index(frame, "frame")
         self.background = _background(background)
         self._background_option = background
-        self.is_dataset = is_dataset_kind(self.path, self.kind)
+        self.is_dataset = self.kind in MICROSCOPY_KINDS
         if group and self.kind != "zarr":
             raise ValueError("--group applies only to OME-Zarr")
         if (z_index is not None or t_index is not None) and not self.is_dataset:
-            raise ValueError("--z-index and --t-index apply only to OME-TIFF, OME-Zarr and CZI")
+            raise ValueError("--z-index and --t-index apply only to microscopy inputs")
         if self.is_dataset and (page is not None or frame is not None or background is not None):
             raise ValueError("Dataset inputs use --series/--z-index/--t-index; "
                              "PDF/raster options do not apply")
@@ -146,10 +147,7 @@ class ImageDocument:
             raise
         try:
             self.count = (pdf_page_count(self.path) if self.kind == "pdf" else
-                          series_count(self.path, self.kind, series=self.series, group=self.group,
-                                       s3_endpoint_url=self.s3_endpoint_url,
-                                       s3_anonymous=self.s3_anonymous) if self.is_dataset else
-                          len(item.image.series_names) if self.kind == "tiff" else
+                          len(item.dataset.series_names) if self.is_dataset else
                           self.animation.count if self.kind == "gif" else 1)
             self.validate_index(self.initial_index)
             self.activate(item)
@@ -175,12 +173,11 @@ class ImageDocument:
                 image = stack.enter_context(array_image(self.animation.arrays(index)))
             else:
                 image = stack.enter_context(open_image(
-                    self.path, series=index if self.kind == "tiff" else self.series,
+                    self.path, series=self.series,
                     page=index if self.kind == "pdf" else self.page, frame=self.frame,
                     pdf_dpi=dpi, background=self._background_option, group=self.group,
                     z_index=self.z_index, t_index=self.t_index,
                     s3_endpoint_url=self.s3_endpoint_url, s3_anonymous=self.s3_anonymous,
-                    input_format="zarr" if self.kind == "zarr" else "auto",
                 ))
             size = (sum(int(np.prod(level.shape)) * image.dtype.itemsize for level in image.levels)
                     if self.kind == "pdf" else 0)
@@ -200,6 +197,7 @@ class ImageDocument:
             owner = previous.retain() if previous is not None and previous.index == index else None
         if owner is None:
             owner = DatasetHandle(self.path, self.kind, series=index, group=self.group,
+                                  input_format=self.input_format,
                                   s3_endpoint_url=self.s3_endpoint_url,
                                   s3_anonymous=self.s3_anonymous)
         stack = ExitStack()

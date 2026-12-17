@@ -23,6 +23,18 @@ _BLOCK = 1024 * 1024
 _REMOTE_SCHEMES = {"http", "https", "s3"}
 
 
+def protect_inputs(destination: Path, backing_paths: tuple[Path, ...]) -> None:
+    """Reject aliases of any local member and outputs inside a source store."""
+    if not backing_paths:
+        return
+    target = destination.resolve()
+    for source in backing_paths:
+        if (target == source.resolve() or
+                (source.is_dir() and target.is_relative_to(source.resolve())) or
+                (destination.exists() and source.exists() and destination.samefile(source))):
+            raise ValueError("The destination must not be the input image or part of its dataset")
+
+
 def remote_scheme(value: str | Path) -> str | None:
     text = str(value)
     if "://" not in text:
@@ -68,11 +80,26 @@ def display_name(value: str | Path) -> str:
     return (name[:120] or "Remote image")
 
 
+def looks_like_ndpis(header: bytes) -> bool:
+    """Recognize a text index, including UTF-16, without interpreting its paths."""
+    if header.startswith((b"\xff\xfe", b"\xfe\xff")):
+        header = header.replace(b"\x00", b"")
+    elif b"\x00" in header:
+        return False
+    return bool(re.search(
+        rb"^\s*(?:\[NanoZoomer Digital Pathology Image Set\]|NoImages\s*=)",
+        header.removeprefix(b"\xef\xbb\xbf"), re.IGNORECASE | re.MULTILINE,
+    ))
+
+
 def is_zarr_input(value: str | Path, *, input_format: str = "auto") -> bool:
-    if input_format not in {"auto", "zarr"}:
-        raise ValueError("input_format must be auto or zarr")
-    if input_format == "zarr":
+    if input_format in {"ome_zarr", "zarr"}:
         return True
+    if input_format != "auto":
+        from omeify import INPUT_SELECTIONS
+        if input_format not in INPUT_SELECTIONS:
+            raise ValueError(f"Unsupported input_format {input_format!r}")
+        return False
     if remote_scheme(value):
         return urlsplit(str(value)).path.rstrip("/").casefold().endswith(".zarr")
     path = Path(value)
@@ -188,13 +215,19 @@ def resolve_input(source: str | Path, *, max_remote_mib: float = DEFAULT_MAX_REM
             yield ResolvedInput(url, label, True, True)
             return
         extension = Path(urlsplit(url).path).suffix.lower()
-        # Preserve only the suffix needed for validated Aperio routing. A filename
-        # (or signed query) is never used as a filesystem path or log message.
+        local_only = "NDPIS requires a local manifest and its referenced NDPI files"
+        if input_format == "ndpis" or (input_format == "auto" and extension == ".ndpis"):
+            raise ValueError(local_only)
+        # A filename or signed query is never used as a filesystem path or log message.
         suffix = extension if re.fullmatch(r"\.[a-z0-9]{1,10}", extension) else ".bin"
         with TemporaryDirectory(prefix="twhy-input-") as directory:
             path = Path(directory) / ("download" + suffix)
             _download(url, path, maximum, endpoint_url=s3_endpoint_url,
                       s3_anonymous=s3_anonymous)
+            if input_format == "auto":
+                with path.open("rb") as staged:
+                    if looks_like_ndpis(staged.read(4096)):
+                        raise ValueError(local_only)
             yield ResolvedInput(path, label, False, True)
         return
     path = Path(source).expanduser()

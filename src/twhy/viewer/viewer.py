@@ -870,7 +870,7 @@ class Viewer:
             return
         self.playback.pause()
         if self.navigation is None:
-            self.message = "Page/series/Z/T navigation is available for PDF and OME files."
+            self.message = "Page/series/Z/T navigation is available for PDFs and microscopy inputs."
             self.application.invalidate()
             return
         self.editing = "destination"

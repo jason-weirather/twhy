@@ -209,15 +209,13 @@ def test_magic_detection_extensionless_and_renamed(raster, tmp_path):
 
 
 def test_tiff_keeps_original_reader_and_never_constructs_ram_pyramid(rgb, monkeypatch):
-    from omeify import OMETiffReader
-
     def forbidden(*args, **kwargs):
         raise AssertionError("Ordinary-image ingress must not run on a TIFF")
 
     monkeypatch.setattr("twhy.image_input.image_pyramid", forbidden)
     monkeypatch.setattr(PILImage, "open", forbidden)
     with open_image(rgb[0]) as image:
-        assert isinstance(image, OMETiffReader)
+        assert image.input_format == "ome_tiff"
         np.testing.assert_array_equal(image.asarray(), rgb[1][0])
 
 
@@ -231,8 +229,11 @@ def test_plain_tiff_does_not_fall_through_to_pillow(tmp_path, monkeypatch):
         raise AssertionError("TIFF must not silently switch decoders")
 
     monkeypatch.setattr(PILImage, "open", forbidden)
+    with open_image(path) as image:
+        assert image.input_format == "tiff"
+        assert image.spatial_shape == (3, 4)
     with pytest.raises(ValueError, match="OME metadata"):
-        with open_image(path):
+        with open_image(path, input_format="ome_tiff"):
             pass
 
 

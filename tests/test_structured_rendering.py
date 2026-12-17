@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from click.testing import CliRunner
-from omeify import OMETiffReader
+from omeify import open_image as open_ome_image
 from wcwidth import wcwidth
 
 from twhy import TextRenderer, Viewport, ViewSession
@@ -160,7 +160,7 @@ def test_structured_sample_cap_checked_before_resampling(mode, monkeypatch):
 
 @pytest.mark.parametrize('mode', ['detail', 'shape'])
 def test_new_modes_use_richer_regional_samples_and_share_preview_cache(mode, mif, monkeypatch):
-    with OMETiffReader(mif[0]) as image, ViewSession(image) as session:
+    with open_ome_image(mif[0]) as image, ViewSession(image) as session:
         calls = []
         original = image.read_region
 
@@ -191,7 +191,7 @@ def test_new_modes_use_richer_regional_samples_and_share_preview_cache(mode, mif
 
 @pytest.mark.parametrize('mode', ['detail', 'shape'])
 def test_spatial_fit_still_obeys_read_budget(mode, mif):
-    with OMETiffReader(mif[0]) as image, ViewSession(image, max_read_pixels=100) as session:
+    with open_ome_image(mif[0]) as image, ViewSession(image, max_read_pixels=100) as session:
         renderer = TextRenderer(mode=mode)
         view, limited = session.fit(columns=20, rows=10, renderer=renderer, channels=(0, 2))
         assert limited
