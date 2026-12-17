@@ -66,9 +66,9 @@ def test_czi_dependency_requires_current_dataset_api_in_plain_and_s3_installs():
                    if Requirement(r).name == "omeify")
     s3 = next(Requirement(r) for r in project["optional-dependencies"]["s3"]
               if Requirement(r).name == "omeify")
-    assert "0.31.1" in runtime.specifier
-    assert "0.31.0" not in runtime.specifier
-    assert "0.32.0" not in runtime.specifier
+    assert "0.32.0" in runtime.specifier
+    assert "0.31.4" not in runtime.specifier
+    assert "0.33.0" not in runtime.specifier
     assert "czi" not in project["optional-dependencies"]
     assert not any(Requirement(r).name == "czifile" for r in project["dependencies"])
     from packaging.specifiers import SpecifierSet
